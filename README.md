@@ -119,24 +119,25 @@ Measured on a Dell Latitude 5550 (Intel Core Ultra 5 135U, 16 GB RAM, NVMe SSD,
 Windows 11 Pro build 26200), release build with rustc 1.93. Environment,
 methodology and the full tables are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
-**A complete sweep of all 19 troubleshooters takes about 2.7 seconds**
-(median of 3 runs: 2677 ms).
+**A complete sweep of all 19 troubleshooters takes about 2.6 seconds**
+sequentially (median 2602 ms) and **about 0.66 seconds with 8-way concurrency**
+(661 ms), which "Run all" uses.
 
 | Slowest diagnostic areas | Median | Why |
 | --- | ---: | --- |
-| Performance | 529 ms | includes a deliberate 250 ms CPU sampling window |
-| Services | 364 ms | enumerates every installed service |
-| Display | 305 ms | GDI adapters, monitors and modes |
-| Network | 254 ms | gateway ping, TCP connect and DNS probes |
-| Storage | 186 ms | volumes, physical disks, SMART, paging files |
-| Camera | 174 ms | Frame Server, device tree, consent store |
-| Bluetooth | 149 ms | service, radios, paired devices |
-| Devices | 140 ms | all present devices and problem codes |
-| Printing | 134 ms | spooler, printers and queues |
-| DNS | 110 ms | client service, servers, direct queries, resolution |
+| Display | 473 ms | GDI adapters, monitors and modes |
+| Services | 304 ms | state for every service, configuration for stopped ones |
+| Performance | 290 ms | one shared 250 ms CPU sampling window |
+| Network | 242 ms | gateway ping, TCP connect and DNS probes |
+| Storage | 206 ms | volumes, physical disks, SMART, paging files |
+| Camera | 191 ms | Frame Server, device tree, consent store |
+| Devices | 147 ms | all present devices and problem codes |
+| Bluetooth | 146 ms | service, radios, paired devices |
+| Printing | 140 ms | spooler, printers and queues |
+| DNS | 113 ms | client service, servers, direct queries, resolution |
 
 The remaining modules (audio, power, time, Wi-Fi, security, Windows Update,
-system files, startup, Task Scheduler) finish in under 100 ms each.
+system files, startup, Task Scheduler) finish in about 100 ms or less each.
 
 Micro-benchmarks (`cargo bench --workspace`):
 
@@ -164,31 +165,32 @@ data; they do not diagnose or correlate:
 
 | Native Windows mechanism | Windows | TroubleshooterX | TX | Ratio |
 | --- | ---: | --- | ---: | ---: |
-| Get-NetIPConfiguration + Test-NetConnection | 581 ms | network | 244 ms | 2.4x |
+| Get-NetIPConfiguration + Test-NetConnection | 581 ms | network | 242 ms | 2.4x |
 | netsh wlan show interfaces/networks | 161 ms | wifi | 43 ms | 3.7x |
-| Get-PnpDevice Bluetooth + Get-Service bthserv | 327 ms | bluetooth | 141 ms | 2.3x |
-| Get-PnpDevice -PresentOnly | 345 ms | devices | 140 ms | 2.5x |
-| Win32_Processor/OS + Get-Process | 1200 ms | performance | 544 ms | 2.2x |
-| Get-MpComputerStatus + Get-NetFirewallProfile | 94 ms | security | 33 ms | 2.8x |
+| Get-PnpDevice Bluetooth + Get-Service bthserv | 327 ms | bluetooth | 146 ms | 2.2x |
+| Get-PnpDevice -PresentOnly | 345 ms | devices | 147 ms | 2.3x |
+| Win32_Processor/OS + Get-Process | 1200 ms | performance | 290 ms | 4.1x |
+| Get-MpComputerStatus + Get-NetFirewallProfile | 94 ms | security | 35 ms | 2.7x |
 | Win32_StartupCommand | 23 ms | startup | 1 ms | 23x |
-| Get-Service | 104 ms | services | 350 ms | 0.3x |
-| Get-Volume + Get-PhysicalDisk + pagefile | 131 ms | storage | 193 ms | 0.7x |
-| Win32_VideoController + Win32_DesktopMonitor | 42 ms | display | 326 ms | 0.1x |
+| Get-Service | 104 ms | services | 304 ms | 0.3x |
+| Get-Volume + Get-PhysicalDisk + pagefile | 131 ms | storage | 206 ms | 0.6x |
+| Win32_VideoController + Win32_DesktopMonitor | 42 ms | display | 473 ms | 0.1x |
 | Get-Printer + Get-Service Spooler | 25 ms | printing | 140 ms | 0.2x |
-| Resolve-DnsName + Get-DnsClientServerAddress | 55 ms | dns | 110 ms | 0.5x |
-| w32tm /query /status | 12 ms | time | 88 ms | 0.1x |
+| Resolve-DnsName + Get-DnsClientServerAddress | 55 ms | dns | 113 ms | 0.5x |
+| w32tm /query /status | 12 ms | time | 79 ms | 0.2x |
 
-**Totals: 4127 ms for the native mechanisms versus 2677 ms for a full
-TroubleshooterX sweep** (the native sum includes `Get-ScheduledTask`, 652 ms).
-Some native one-liners do far less work - `Win32_VideoController` does not
-enumerate display modes, `Win32_SoundDevice` does not open Core Audio - which
-explains the rows where TroubleshooterX is slower. Full table, caveats and the
-manual protocol: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+**Totals: 4127 ms for the native mechanisms versus 2602 ms for a sequential
+TroubleshooterX sweep (1.6x) and 661 ms with 8-way concurrency (6.2x; 5.3x
+without the non-equivalent `Get-ScheduledTask` row).** Some native one-liners
+do far less work - `Win32_VideoController` does not enumerate display modes,
+`Win32_SoundDevice` does not open Core Audio - which explains the rows where
+TroubleshooterX is slower. Full table, caveats and the manual protocol:
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 | Aspect | Windows troubleshooters | TroubleshooterX |
 | --- | --- | --- |
 | Interaction | click-through wizard | GUI app or headless engine call |
-| Automated checks | one category at a time | 19 modules, ~2.7 s for the whole machine |
+| Automated checks | one category at a time | 19 modules, ~2.6 s sequential / ~0.7 s with 8-way concurrency |
 | Output per problem | free text | structured finding + evidence IDs |
 | Root-cause correlation | no | yes, deterministic dependency graph |
 | Export (text / Markdown / JSON / HTML) | no | yes |

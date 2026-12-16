@@ -259,14 +259,28 @@ fn sample_processes() -> HashMap<u32, (String, u64, u64, u64)> {
 
 /// Blocking: measures per-process CPU consumption over `window`.
 pub fn process_load(window: Duration, limit: usize) -> Vec<ProcessLoad> {
-    let cores = processor_info()
-        .map(|info| info.logical_processors.max(1))
-        .unwrap_or(1) as f64;
+    let cores = logical_processors();
     let before = sample_processes();
     let start = Instant::now();
     std::thread::sleep(window);
     let after = sample_processes();
     let wall_ms = start.elapsed().as_secs_f64() * 1000.0;
+    loads_between(&before, after, wall_ms, cores, limit)
+}
+
+fn logical_processors() -> f64 {
+    processor_info()
+        .map(|info| info.logical_processors.max(1))
+        .unwrap_or(1) as f64
+}
+
+fn loads_between(
+    before: &HashMap<u32, (String, u64, u64, u64)>,
+    after: HashMap<u32, (String, u64, u64, u64)>,
+    wall_ms: f64,
+    cores: f64,
+    limit: usize,
+) -> Vec<ProcessLoad> {
     if wall_ms <= 0.0 {
         return Vec::new();
     }
@@ -300,6 +314,32 @@ pub fn process_load(window: Duration, limit: usize) -> Vec<ProcessLoad> {
     loads
 }
 
+/// Blocking: one sampling window shared by CPU usage and per-process load.
+///
+/// Sampling both from the same window removes the second wait that separate
+/// `cpu_usage` + `process_load` calls would incur, and both numbers describe
+/// exactly the same interval.
+pub fn cpu_and_process_load(
+    window: Duration,
+    limit: usize,
+) -> (Option<CpuUsage>, Vec<ProcessLoad>) {
+    let times_before = cpu_times();
+    let before = sample_processes();
+    let started = Instant::now();
+    std::thread::sleep(window);
+    let times_after = cpu_times();
+    let after = sample_processes();
+    let elapsed = started.elapsed();
+    let wall_ms = elapsed.as_secs_f64() * 1000.0;
+
+    let usage = match (times_before, times_after) {
+        (Some(before), Some(after)) => usage_between(before, after, elapsed.as_millis() as u64),
+        _ => None,
+    };
+    let loads = loads_between(&before, after, wall_ms, logical_processors(), limit);
+    (usage, loads)
+}
+
 /// Blocking snapshot with a short sampling window. Call from a worker thread.
 pub fn snapshot() -> PerfSnapshot {
     let window = Duration::from_millis(250);
@@ -312,14 +352,15 @@ pub fn snapshot() -> PerfSnapshot {
     processes.sort_by(|a, b| b.working_set_bytes.cmp(&a.working_set_bytes));
     processes.truncate(10);
 
+    let (cpu, top_by_cpu) = cpu_and_process_load(window, 10);
     PerfSnapshot {
         memory,
         memory_error,
-        cpu: cpu_usage(window),
+        cpu,
         processor: processor_info(),
         uptime_seconds: system::uptime_seconds(),
         top_by_memory: processes,
-        top_by_cpu: process_load(window, 10),
+        top_by_cpu,
         checked_at: Utc::now(),
     }
 }

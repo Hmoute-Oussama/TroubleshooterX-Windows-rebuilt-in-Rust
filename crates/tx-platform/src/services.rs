@@ -337,14 +337,23 @@ pub fn query_all() -> Result<Vec<ServiceInfo>> {
             }
             let status = &item.ServiceStatusProcess;
             let display = from_pwstr(item.lpDisplayName);
-            match build_info(&scm, &name) {
-                Ok(mut info) => {
+            // Only stopped/pending services need their configuration read:
+            // running services already have authoritative state here, and
+            // opening every service doubles the cost of the sweep.
+            let needs_config = status.dwCurrentState != SERVICE_RUNNING;
+            let info = if needs_config {
+                build_info(&scm, &name).ok()
+            } else {
+                None
+            };
+            match info {
+                Some(mut info) => {
                     if !display.is_empty() {
                         info.display_name = display;
                     }
                     services.push(info);
                 }
-                Err(_) => {
+                None => {
                     services.push(ServiceInfo {
                         name: name.clone(),
                         display_name: if display.is_empty() {

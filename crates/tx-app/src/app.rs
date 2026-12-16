@@ -181,6 +181,12 @@ impl TxApp {
     // -----------------------------------------------------------------
 
     fn start_run(&mut self, ids: Vec<String>, ui_ctx: &egui::Context) {
+        self.start_run_with(ids, ui_ctx, 1);
+    }
+
+    /// Run a batch, optionally with bounded concurrency. Concurrency only
+    /// changes wall time; each module still runs independently.
+    fn start_run_with(&mut self, ids: Vec<String>, ui_ctx: &egui::Context, concurrency: usize) {
         if self.running || ids.is_empty() {
             return;
         }
@@ -188,6 +194,7 @@ impl TxApp {
         self.errors.clear();
         self.progress.clear();
         self.status = format!("Running {} troubleshooter(s)…", ids.len());
+        let parallel = concurrency > 1 && ids.len() > 1;
 
         let (sink, mut progress_rx) = ProgressSink::channel();
         let diagnostic_ctx = DiagnosticContext::builder()
@@ -210,21 +217,41 @@ impl TxApp {
                 }
             });
 
-            for id in ids {
-                let _ = tx.send(WorkerMsg::Started(id.clone()));
-                repaint.request_repaint();
-                match engine.run(&id, &diagnostic_ctx).await {
-                    Ok(report) => {
-                        let _ = tx.send(WorkerMsg::Report(Box::new(report)));
+            if parallel {
+                let runs = engine
+                    .run_many_concurrent(&ids, &diagnostic_ctx, concurrency)
+                    .await;
+                for run in runs {
+                    match run.result {
+                        Ok(report) => {
+                            let _ = tx.send(WorkerMsg::Report(Box::new(report)));
+                        }
+                        Err(err) => {
+                            let _ = tx.send(WorkerMsg::Failed {
+                                id: run.id,
+                                error: err.to_string(),
+                            });
+                        }
                     }
-                    Err(err) => {
-                        let _ = tx.send(WorkerMsg::Failed {
-                            id,
-                            error: err.to_string(),
-                        });
-                    }
+                    repaint.request_repaint();
                 }
-                repaint.request_repaint();
+            } else {
+                for id in ids {
+                    let _ = tx.send(WorkerMsg::Started(id.clone()));
+                    repaint.request_repaint();
+                    match engine.run(&id, &diagnostic_ctx).await {
+                        Ok(report) => {
+                            let _ = tx.send(WorkerMsg::Report(Box::new(report)));
+                        }
+                        Err(err) => {
+                            let _ = tx.send(WorkerMsg::Failed {
+                                id,
+                                error: err.to_string(),
+                            });
+                        }
+                    }
+                    repaint.request_repaint();
+                }
             }
 
             forward.abort();
@@ -708,7 +735,7 @@ impl TxApp {
         }
         if run_all {
             let ids = self.engine.registry().ids();
-            self.start_run(ids, ui.ctx());
+            self.start_run_with(ids, ui.ctx(), sweep_concurrency());
         }
     }
 
@@ -786,7 +813,7 @@ impl TxApp {
         }
         if run_all {
             let ids = modules.iter().map(|(id, _, _)| id.clone()).collect();
-            self.start_run(ids, ui.ctx());
+            self.start_run_with(ids, ui.ctx(), sweep_concurrency());
         }
     }
 
@@ -1722,6 +1749,15 @@ fn module_icon(id: &str) -> &'static str {
 /// Repair actions that need a target supplied by the user.
 fn needs_target(action_id: &str) -> bool {
     matches!(action_id, "service.start" | "net.renew_dhcp")
+}
+
+/// Concurrency for a full sweep: enough to overlap I/O-bound probes, capped so
+/// the machine stays responsive. Measured at 8 on a 14-thread laptop.
+fn sweep_concurrency() -> usize {
+    std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(4)
+        .clamp(2, 8)
 }
 
 /// Best-effort default target for a finding. Empty means the user must type it.

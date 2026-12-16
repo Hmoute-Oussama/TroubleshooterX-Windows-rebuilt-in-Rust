@@ -93,4 +93,44 @@ async fn main() {
         );
     }
     println!("\nMedian total across modules: {grand_total} ms");
+
+    // Parallel full sweep: the same 19 modules with bounded concurrency. This
+    // is a throughput number (wall time for the whole machine), not a
+    // per-module latency.
+    println!("\n### Parallel full sweep\n");
+    println!("| Concurrency | Runs | Min (ms) | Median (ms) | Mean (ms) | Max (ms) | Errors |");
+    println!("| ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    let all_ids = engine.registry().ids();
+    let mut levels: Vec<usize> = vec![4, 8];
+    let capped = all_ids.len().min(16);
+    if !levels.contains(&capped) {
+        levels.push(capped);
+    }
+    for concurrency in levels {
+        if concurrency == 0 || concurrency > all_ids.len() {
+            continue;
+        }
+        // Warm-up.
+        let _ = engine
+            .run_many_concurrent(&all_ids, &ctx, concurrency)
+            .await;
+        let mut wall_ms = Vec::with_capacity(iterations);
+        let mut errors = 0;
+        for _ in 0..iterations {
+            let started = Instant::now();
+            let runs = engine
+                .run_many_concurrent(&all_ids, &ctx, concurrency)
+                .await;
+            wall_ms.push(started.elapsed().as_millis() as u64);
+            errors += runs.iter().filter(|run| run.result.is_err()).count();
+        }
+        let min = wall_ms.iter().copied().min().unwrap_or(0);
+        let max = wall_ms.iter().copied().max().unwrap_or(0);
+        let mean = wall_ms.iter().sum::<u64>() as f64 / wall_ms.len().max(1) as f64;
+        println!(
+            "| {concurrency} | {} | {min} | {} | {mean:.1} | {max} | {errors} |",
+            wall_ms.len(),
+            median(&wall_ms)
+        );
+    }
 }

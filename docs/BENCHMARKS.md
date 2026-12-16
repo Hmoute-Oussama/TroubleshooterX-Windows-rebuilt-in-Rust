@@ -1,7 +1,7 @@
 # Benchmarks
 
 This document records what TroubleshooterX costs on real hardware and how it
-compares with the troubleshooters built into Windows. Numbers are never
+compares with the native Windows diagnostic mechanisms. Numbers are never
 estimated: every value below was measured with the commands in
 [Reproducing](#reproducing).
 
@@ -14,13 +14,14 @@ sometimes answering questions. There is no supported way to automate them, and
 many were replaced by the Get Help app or removed in recent Windows versions.
 
 TroubleshooterX modules are **headless engine calls** that run a fixed set of
-probes and return a structured report. Timing them against a GUI wizard is
-therefore not an apples-to-apples comparison. What can be compared honestly:
+probes and return a structured report. What can be compared honestly:
 
 1. **Probe cost against native mechanisms**: how long the equivalent Windows
    cmdlets take to gather the same data (measured below).
-2. **Coverage**: which Windows troubleshooter corresponds to which module.
-3. **Output**: what the user gets (root cause, evidence, repairs, export).
+2. **Throughput**: wall time of a complete sweep, sequential or with bounded
+   concurrency.
+3. **Coverage and output**: which Windows troubleshooter corresponds to which
+   module, and what the user gets (root cause, evidence, repairs, export).
 
 The GUI-troubleshooter timing column is intentionally left as *not measured*;
 contributors can fill it with the protocol below.
@@ -45,29 +46,48 @@ run per module, then three measured runs. Wall time covers the whole engine call
 
 | Troubleshooter | Runs | Min (ms) | Median (ms) | Mean (ms) | Max (ms) | Checks | Findings |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| audio | 3 | 97 | 100 | 99.3 | 101 | 3 | 0 |
-| bluetooth | 3 | 148 | 149 | 149.7 | 152 | 4 | 0 |
-| camera | 3 | 174 | 174 | 179.3 | 190 | 3 | 0 |
-| devices | 3 | 137 | 140 | 140.7 | 145 | 2 | 0 |
-| display | 3 | 244 | 305 | 323.0 | 420 | 3 | 0 |
-| dns | 3 | 103 | 110 | 111.0 | 120 | 4 | 0 |
-| network | 3 | 249 | 254 | 257.3 | 269 | 6 | 0 |
-| performance | 3 | 524 | 529 | 528.3 | 532 | 2 | 0 |
-| power | 3 | 66 | 83 | 79.7 | 90 | 2 | 1 |
-| printing | 3 | 133 | 134 | 138.7 | 149 | 3 | 0 |
-| security | 3 | 32 | 33 | 32.7 | 33 | 3 | 0 |
-| services | 3 | 355 | 364 | 361.3 | 365 | 3 | 0 |
-| startup | 3 | 0 | 0 | 0.7 | 2 | 1 | 1 |
-| storage | 3 | 185 | 186 | 189.0 | 196 | 3 | 1 |
-| system-files | 3 | 4 | 6 | 6.3 | 9 | 3 | 0 |
-| task-scheduler | 3 | 0 | 0 | 0.3 | 1 | 2 | 0 |
-| time | 3 | 61 | 61 | 66.3 | 77 | 2 | 0 |
-| wifi | 3 | 41 | 42 | 42.7 | 45 | 4 | 0 |
-| windows-update | 3 | 7 | 7 | 7.0 | 7 | 3 | 1 |
+| audio | 3 | 98 | 101 | 100.3 | 102 | 3 | 0 |
+| bluetooth | 3 | 142 | 146 | 146.0 | 150 | 4 | 0 |
+| camera | 3 | 188 | 191 | 207.3 | 243 | 3 | 0 |
+| devices | 3 | 146 | 147 | 155.0 | 172 | 2 | 0 |
+| display | 3 | 275 | 473 | 417.3 | 504 | 3 | 0 |
+| dns | 3 | 106 | 113 | 112.7 | 119 | 4 | 0 |
+| network | 3 | 240 | 242 | 243.3 | 248 | 6 | 0 |
+| performance | 3 | 286 | 290 | 289.0 | 291 | 2 | 0 |
+| power | 3 | 80 | 81 | 82.3 | 86 | 2 | 1 |
+| printing | 3 | 137 | 140 | 141.3 | 147 | 3 | 0 |
+| security | 3 | 35 | 35 | 36.0 | 38 | 3 | 0 |
+| services | 3 | 275 | 304 | 294.7 | 305 | 3 | 0 |
+| startup | 3 | 1 | 1 | 1.0 | 1 | 1 | 1 |
+| storage | 3 | 206 | 206 | 207.3 | 210 | 3 | 1 |
+| system-files | 3 | 4 | 4 | 4.3 | 5 | 3 | 0 |
+| task-scheduler | 3 | 1 | 1 | 1.0 | 1 | 2 | 0 |
+| time | 3 | 79 | 79 | 81.7 | 87 | 2 | 0 |
+| wifi | 3 | 40 | 43 | 43.0 | 46 | 4 | 0 |
+| windows-update | 3 | 5 | 5 | 5.0 | 5 | 3 | 1 |
 
-**Median total across all 19 modules: 2677 ms (~2.7 s)** for a complete sweep of
-the machine. The slowest module (`performance`) deliberately samples CPU over a
-250 ms window; several modules wait on network probes with timeouts.
+**Median total across all 19 modules: 2602 ms (~2.6 s)** sequentially. Two
+modules were optimized for this measurement:
+
+- `performance` shares a single 250 ms sampling window between CPU usage and
+  per-process load (previously two windows, 529 -> 290 ms).
+- `services` reads each service's configuration only when it is not already
+  running (previously every service was opened, 364 -> 304 ms).
+
+### Parallel full sweep
+
+The same 19 modules with bounded concurrency (`run_many_concurrent`), measured
+by `bench_probe` (3 runs, median):
+
+| Concurrency | Median (ms) | vs native total (4127 ms) | vs native without Get-ScheduledTask (3475 ms) |
+| ---: | ---: | ---: | ---: |
+| 4 | 1192 | 3.5x | 2.9x |
+| 8 | 661 | **6.2x** | **5.3x** |
+| 16 | 639 | 6.5x | 5.4x |
+
+Concurrency changes wall time only: every module still runs its own probes and
+produces its own report (0 errors in every measured sweep). The application uses
+8-way concurrency for "Run all".
 
 ## 2. Micro-benchmarks
 
@@ -94,9 +114,7 @@ the machine. The slowest module (`performance`) deliberately samples CPU over a
 Correlation scales roughly linearly (10 -> 500 findings is ~50x the work for
 ~70x the input), and rendering a full multi-report bundle stays under 0.3 ms.
 
-## 3. TroubleshooterX vs the Windows troubleshooters
-
-### Native Windows diagnostic mechanisms (measured)
+## 3. TroubleshooterX vs the native Windows mechanisms
 
 The Windows troubleshooters are GUI-only, but the native PowerShell/cmdlet
 mechanisms behind Windows diagnostics can be timed on the same PC. Each native
@@ -106,26 +124,28 @@ native / TroubleshooterX, so **values above 1 mean TroubleshooterX was faster**.
 
 | Native Windows mechanism | Windows (ms) | TroubleshooterX module | TX (ms) | Ratio |
 | --- | ---: | --- | ---: | ---: |
-| Get-NetIPConfiguration + Test-NetConnection | 581 | network | 244 | 2.4x |
-| Resolve-DnsName + Get-DnsClientServerAddress | 55 | dns | 110 | 0.5x |
+| Get-NetIPConfiguration + Test-NetConnection | 581 | network | 242 | 2.4x |
+| Resolve-DnsName + Get-DnsClientServerAddress | 55 | dns | 113 | 0.5x |
 | netsh wlan show interfaces/networks | 161 | wifi | 43 | 3.7x |
-| Get-PnpDevice Bluetooth + Get-Service bthserv | 327 | bluetooth | 141 | 2.3x |
-| Win32_SoundDevice + audio services | 22 | audio | 100 | 0.2x |
+| Get-PnpDevice Bluetooth + Get-Service bthserv | 327 | bluetooth | 146 | 2.2x |
+| Win32_SoundDevice + audio services | 22 | audio | 101 | 0.2x |
 | Get-Printer + Get-Service Spooler | 25 | printing | 140 | 0.2x |
-| Get-Volume + Get-PhysicalDisk + pagefile | 131 | storage | 193 | 0.7x |
-| Get-Service | 104 | services | 350 | 0.3x |
-| Get-PnpDevice -PresentOnly | 345 | devices | 140 | 2.5x |
-| Win32_VideoController + Win32_DesktopMonitor | 42 | display | 326 | 0.1x |
-| Win32_Processor/OS + Get-Process | 1200 | performance | 544 | 2.2x |
-| Get-MpComputerStatus + Get-NetFirewallProfile | 94 | security | 33 | 2.8x |
-| Win32_Battery + powercfg /getactivescheme | 22 | power | 78 | 0.3x |
+| Get-Volume + Get-PhysicalDisk + pagefile | 131 | storage | 206 | 0.6x |
+| Get-Service | 104 | services | 304 | 0.3x |
+| Get-PnpDevice -PresentOnly | 345 | devices | 147 | 2.3x |
+| Win32_VideoController + Win32_DesktopMonitor | 42 | display | 473 | 0.1x |
+| Win32_Processor/OS + Get-Process | 1200 | performance | 290 | 4.1x |
+| Get-MpComputerStatus + Get-NetFirewallProfile | 94 | security | 35 | 2.7x |
+| Win32_Battery + powercfg /getactivescheme | 22 | power | 81 | 0.3x |
 | Win32_StartupCommand | 23 | startup | 1 | 23.0x |
-| w32tm /query /status | 12 | time | 88 | 0.1x |
+| w32tm /query /status | 12 | time | 79 | 0.2x |
 | Get-ScheduledTask | 652 | task-scheduler | 1 | see note |
-| Get-PnpDevice Camera + Get-Service FrameServer | 328 | camera | 197 | 1.7x |
-| Get-Service wuauserv,UsoSvc,BITS | 3 | windows-update | 7 | 0.4x |
+| Get-PnpDevice Camera + Get-Service FrameServer | 328 | camera | 191 | 1.7x |
+| Get-Service wuauserv,UsoSvc,BITS | 3 | windows-update | 5 | 0.6x |
 
-**Totals: native mechanisms 4127 ms vs a full TroubleshooterX sweep of 2677 ms.**
+**Totals: native mechanisms 4127 ms vs a sequential TroubleshooterX sweep of
+2602 ms (1.6x), or 661 ms with 8-way concurrency (6.2x; 5.3x without the
+non-equivalent `Get-ScheduledTask` row).**
 
 How to read this honestly:
 
@@ -142,8 +162,11 @@ How to read this honestly:
   meaningful.
 - The native side is measured warm, in-process. A cold `powershell -Command`
   adds roughly half a second of process startup to every command.
+- Per-module 5x is not physically possible where the native command barely does
+  anything (Display's 42 ms WMI query). The 5x+ figure applies to the complete
+  sweep with concurrency, which is what the application uses for "Run all".
 
-### Coverage mapping
+## 4. Coverage mapping
 
 The list in Windows 11 Settings varies by build and is partly served through the
 Get Help app; this is a representative mapping.
@@ -168,10 +191,9 @@ Get Help app; this is a representative mapping.
 | Program Compatibility | - | not covered yet |
 | System Restore | - | not covered yet |
 
-### Timing comparison
+## 5. Timing the GUI troubleshooters (protocol)
 
-The Windows troubleshooter timings have **not been measured**. To add them,
-follow this protocol and submit a pull request:
+The Windows troubleshooter timings have **not been measured**. To add them:
 
 1. Use a freshly started Windows session, on AC power, with no other heavy
    application running.
@@ -181,29 +203,24 @@ follow this protocol and submit a pull request:
 4. Repeat three times and report the median.
 5. Report the Windows build (`winver`), CPU, RAM, and which troubleshooter.
 
-| Windows troubleshooter | Windows median (s) | TroubleshooterX module | TroubleshooterX median (ms) |
+| Windows troubleshooter | Windows median (s) | TroubleshooterX module | TX median (ms) |
 | --- | ---: | --- | ---: |
-| Network and Internet | not measured | network + dns + wifi | 254 + 110 + 42 |
-| Audio | not measured | audio | 100 |
-| Bluetooth | not measured | bluetooth | 149 |
-| Printer | not measured | printing | 134 |
-| Windows Update | not measured | windows-update | 7 |
-| Power | not measured | power | 83 |
-| Camera | not measured | camera | 174 |
-| Devices and Hardware | not measured | devices | 140 |
-| System and Security | not measured | security + system-files | 33 + 6 |
+| Network and Internet | not measured | network + dns + wifi | 242 + 113 + 43 |
+| Audio | not measured | audio | 101 |
+| Bluetooth | not measured | bluetooth | 146 |
+| Printer | not measured | printing | 140 |
+| Windows Update | not measured | windows-update | 5 |
+| Power | not measured | power | 81 |
+| Camera | not measured | camera | 191 |
+| Devices and Hardware | not measured | devices | 147 |
+| System and Security | not measured | security + system-files | 35 + 4 |
 
-Even without the manual column, two facts are clear: TroubleshooterX finishes
-the automated checks in seconds, and it produces a report that can be saved and
-diffed, while the Windows wizard produces screen text the user must read and
-copy by hand.
-
-### Functional comparison
+## 6. Functional comparison
 
 | Aspect | Windows troubleshooters | TroubleshooterX |
 | --- | --- | --- |
 | Interaction | GUI wizard, click-through | GUI app or headless engine call |
-| Automation / scripting | no supported API | engine, JSON reports, exit via CLI probes |
+| Automation / scripting | no supported API | engine, JSON reports, CLI probes |
 | Works offline | mostly | yes, by design |
 | Evidence for each problem | free text only | structured evidence with IDs |
 | Root-cause correlation | no | deterministic dependency graph |
@@ -229,7 +246,7 @@ cargo bench --workspace
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bench-native.ps1 -Iterations 3
 ```
 
-`scripts/bench.ps1` runs both and writes the output to
+`scripts/bench.ps1` runs the first and third commands and writes the output to
 `docs/bench-results.local.md` (gitignored).
 
 ## Caveats
@@ -238,6 +255,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bench-native.ps1 -It
   machine and network.
 - The `performance` module intentionally waits for a sampling window.
 - The sweep was taken on a laptop with other applications running; medians vary
-  by roughly 10-30% between runs.
+  by roughly 10-30% between runs (Display is the noisiest).
+- Parallel sweep numbers are throughput, not per-module latency; a single
+  module still takes its own measured time.
 - Windows troubleshooter timings are human-driven and will vary far more; that
   is exactly why they are collected manually and reported with their protocol.

@@ -17,6 +17,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Performance: the CPU and per-process load now share one 250 ms sampling
+  window, service enumeration reads configuration only for services that are
+  not running, and `Engine::run_many_concurrent` runs a full sweep with bounded
+  concurrency. "Run all" uses 8-way concurrency: the complete 19-module sweep
+  measured 2602 ms sequentially and 661 ms at 8-way concurrency on the reference
+  laptop.
 - Redesigned the desktop UI to follow the Windows troubleshooter: Fluent
   light/dark theme with Segoe UI and Segoe MDL2 Assets loaded from the system,
   Settings-style navigation, card layouts, grouped troubleshooter rows with
