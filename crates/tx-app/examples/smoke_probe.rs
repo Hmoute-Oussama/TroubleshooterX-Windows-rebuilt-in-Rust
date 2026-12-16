@@ -118,6 +118,43 @@ async fn main() {
     assert!(unknown.is_err(), "unknown repair actions must be rejected");
     println!("repair gates: validation, approval and elevation enforced");
 
+    // 4b. Every repair id referenced by any troubleshooter must be registered.
+    let mut referenced = std::collections::BTreeSet::new();
+    for id in engine.registry().ids() {
+        if let Ok(report) = engine.run(&id, &ctx).await {
+            for finding in &report.findings {
+                for action in &finding.recommended_actions {
+                    if let Some(repair_id) = &action.repair_id {
+                        referenced.insert(repair_id.clone());
+                    }
+                }
+            }
+        }
+    }
+    for repair_id in &referenced {
+        assert!(
+            manager.registry().get(repair_id).is_some(),
+            "a finding references the unregistered repair '{repair_id}'"
+        );
+    }
+    for expected in [
+        "dns.flush_cache",
+        "service.start",
+        "net.renew_dhcp",
+        "print.restart_spooler",
+        "wu.restart_services",
+    ] {
+        assert!(
+            manager.registry().get(expected).is_some(),
+            "the built-in repair '{expected}' is missing"
+        );
+    }
+    println!(
+        "repair catalog: {} action(s), {} referenced by live findings",
+        manager.registry().ids().len(),
+        referenced.len()
+    );
+
     // 5. Scheduler: due computation, disabling, and a real task execution.
     let mut scheduler = Scheduler::new();
     let task_id = scheduler.add(ScheduledTask::new(

@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Two more verified repair actions: `print.restart_spooler` (clears a wedged
+  print queue) and `wu.restart_services` (starts wuauserv, UsoSvc and BITS and
+  verifies each), plus a smoke-probe check that every repair id referenced by a
+  finding is registered.
+- README section "Why not just the built-in troubleshooter?" mapping each
+  native limitation to what TroubleshooterX does instead, including what it
+  does not replace.
 - Benchmark suite: Criterion micro-benchmarks for correlation, evidence
   redaction, history, report rendering and scheduling; a live `bench_probe`
   example that times all 19 troubleshooters; a native Windows cmdlet

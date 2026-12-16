@@ -18,6 +18,27 @@ with evidence, correlates symptoms into root causes, and proposes narrowly
 scoped repairs that run only after explicit approval and are verified
 afterwards.
 
+## Why not just the built-in troubleshooter?
+
+The native troubleshooters are convenient but opaque. TroubleshooterX keeps
+what works and fixes the parts that do not:
+
+| Limitation of the native troubleshooters | What TroubleshooterX does |
+| --- | --- |
+| Free-text results with no supporting data | Every finding has a stable code, severity, confidence, detection method, possible cause and evidence IDs |
+| No root-cause analysis: symptoms are shown as separate problems | A dependency graph attributes symptoms to the most fundamental failing cause |
+| One wizard at a time, GUI only, no automation | Headless engine; 19 modules in one 2.6 s sweep (0.7 s with concurrency) |
+| Nothing is recorded: you cannot compare before/after | Local SQLite history and text/Markdown/JSON/HTML export |
+| Fixes run with little explanation | Repairs require explicit approval, capture state, execute one documented operation and are verified |
+| Often depends on the Get Help app or internet | Fully offline by design |
+| Admin requirements are unclear | Shown per finding and per action |
+| Some troubleshooters were deprecated or removed | Our modules do not depend on `msdt.exe` |
+
+What it does not replace: the native troubleshooters still perform some
+automatic fixes that TroubleshooterX does not have. Our repair catalog is
+smaller on purpose - every action must be validated, state-captured and
+verified before it ships.
+
 ## Install
 
 ### Installer (recommended)

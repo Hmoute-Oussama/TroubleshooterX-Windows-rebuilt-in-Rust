@@ -431,6 +431,14 @@ pub async fn run(ctx: &DiagnosticContext) -> Result<DiagnosticReport, Diagnostic
                 .evidence(&[state_evidence])
                 .cause("Update service disabled, no network path to the update server, or a failing scan component")
                 .dependencies(&[CODE_SERVICE_DISABLED, CODE_POLICY_DISABLED, CODE_POLICY_MANAGED])
+                .action(
+                    RecommendedAction::repair(
+                        "wu.restart_services",
+                        "Restart Windows Update services",
+                        "Starts wuauserv, UsoSvc and BITS if needed, then verifies each state.",
+                    )
+                    .admin(),
+                )
                 .action(RecommendedAction::manual(
                     "Check for updates manually",
                     "Open Settings > Windows Update and run 'Check for updates'; inspect the shown error code if it fails.",

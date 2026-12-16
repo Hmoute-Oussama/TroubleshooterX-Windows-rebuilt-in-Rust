@@ -436,7 +436,16 @@ pub async fn run(ctx: &DiagnosticContext) -> Result<DiagnosticReport, Diagnostic
             .action(RecommendedAction::manual(
                 "Clear the blocked job",
                 "Open the queue, fix the printer condition, then restart or cancel the stuck job.",
-            )),
+            ))
+            .action(
+                RecommendedAction::repair(
+                    "print.restart_spooler",
+                    "Restart the print spooler",
+                    "Restarts the spooler to clear a wedged queue, then verifies it is running.",
+                )
+                .admin()
+                .disruptive(),
+            ),
         );
     }
 

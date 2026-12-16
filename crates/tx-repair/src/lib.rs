@@ -6,5 +6,8 @@
 pub mod actions;
 pub mod manager;
 
-pub use actions::{builtin_registry, DnsFlushCache, NetRenewDhcp, RepairRegistry, ServiceStart};
+pub use actions::{
+    builtin_registry, DnsFlushCache, NetRenewDhcp, PrintSpoolerRestart, RepairRegistry,
+    ServiceStart, WindowsUpdateServicesRestart,
+};
 pub use manager::{builtin_manager, PreparedRepair, RepairManager, RepairOutcome};

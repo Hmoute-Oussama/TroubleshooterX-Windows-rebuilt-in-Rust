@@ -428,6 +428,273 @@ impl RepairAction for NetRenewDhcp {
 }
 
 // ---------------------------------------------------------------------------
+// print.restart_spooler
+// ---------------------------------------------------------------------------
+
+/// Restart the print spooler. Clears a wedged queue or a spooler that stopped
+/// responding without touching the queued documents.
+pub struct PrintSpoolerRestart;
+
+#[async_trait]
+impl RepairAction for PrintSpoolerRestart {
+    fn id(&self) -> &'static str {
+        "print.restart_spooler"
+    }
+    fn title(&self) -> &'static str {
+        "Restart the print spooler"
+    }
+    fn description(&self) -> &'static str {
+        "Stops and starts the Spooler service so a stuck queue can be processed again."
+    }
+    fn impact(&self) -> &'static str {
+        "Printing pauses for a few seconds; queued documents are kept."
+    }
+    fn risk(&self) -> RepairRisk {
+        RepairRisk::Medium
+    }
+    fn requires_admin(&self) -> bool {
+        true
+    }
+    fn disruptive(&self) -> bool {
+        true
+    }
+    fn supports_rollback(&self) -> bool {
+        false
+    }
+
+    async fn validate(&self, ctx: &RepairContext) -> Result<ValidationResult, RepairError> {
+        ctx.check_cancelled()?;
+        let info = blocking("spooler query", || services::query("Spooler"))
+            .await?
+            .map_err(|err| RepairError::ValidationFailed(format!("print spooler: {err}")))?;
+        let mut result = ValidationResult::valid(format!(
+            "Spooler exists ({}, {})",
+            info.state, info.start_type
+        ));
+        if info.is_disabled() {
+            return Ok(ValidationResult::invalid(
+                "the print spooler is disabled and must be re-enabled first",
+            ));
+        }
+        result
+            .details
+            .push(format!("binary path: {:?}", info.binary_path));
+        if !info.is_running() {
+            result
+                .warnings
+                .push("the spooler is not running; a restart will attempt a start".to_string());
+        }
+        Ok(result)
+    }
+
+    async fn capture_state(
+        &self,
+        _ctx: &RepairContext,
+    ) -> Result<Option<SystemSnapshot>, RepairError> {
+        let info = blocking("spooler state", || services::query("Spooler")).await?;
+        match info {
+            Ok(info) => Ok(Some(snapshot(
+                "service_state",
+                "Print spooler state before the restart",
+                serde_json::to_value(&info).unwrap_or(serde_json::Value::Null),
+            ))),
+            Err(err) => Err(RepairError::platform(err)),
+        }
+    }
+
+    async fn execute(&self, ctx: &RepairContext) -> Result<RepairExecution, RepairError> {
+        ctx.check_cancelled()?;
+        blocking("spooler restart", || services::restart("Spooler"))
+            .await?
+            .map_err(RepairError::platform)?;
+        Ok(RepairExecution {
+            summary: "The print spooler was restarted".to_string(),
+            operations: vec!["ControlService(STOP) + StartService(Spooler)".to_string()],
+            output: None,
+            changed: true,
+            requires_reboot: false,
+            snapshot: None,
+        })
+    }
+
+    async fn verify(&self, ctx: &RepairContext) -> Result<VerificationResult, RepairError> {
+        ctx.check_cancelled()?;
+        let info = blocking("spooler verification", || services::query("Spooler"))
+            .await?
+            .map_err(RepairError::platform)?;
+        Ok(VerificationResult {
+            resolved: info.is_running(),
+            summary: if info.is_running() {
+                "the print spooler is running after the restart".to_string()
+            } else {
+                format!("the print spooler is {} after the restart", info.state)
+            },
+            evidence: vec![format!(
+                "state={} start_type={} win32_exit={}",
+                info.state, info.start_type, info.win32_exit_code
+            )],
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// wu.restart_services
+// ---------------------------------------------------------------------------
+
+const UPDATE_SERVICES: [&str; 3] = ["wuauserv", "UsoSvc", "BITS"];
+
+/// Start the services Windows Update depends on and verify each one.
+pub struct WindowsUpdateServicesRestart;
+
+#[async_trait]
+impl RepairAction for WindowsUpdateServicesRestart {
+    fn id(&self) -> &'static str {
+        "wu.restart_services"
+    }
+    fn title(&self) -> &'static str {
+        "Restart Windows Update services"
+    }
+    fn description(&self) -> &'static str {
+        "Starts wuauserv, UsoSvc and BITS if they are not running, then checks each state."
+    }
+    fn impact(&self) -> &'static str {
+        "A running update download may be interrupted; Windows resumes it later."
+    }
+    fn risk(&self) -> RepairRisk {
+        RepairRisk::Low
+    }
+    fn requires_admin(&self) -> bool {
+        true
+    }
+    fn supports_rollback(&self) -> bool {
+        false
+    }
+
+    async fn validate(&self, ctx: &RepairContext) -> Result<ValidationResult, RepairError> {
+        ctx.check_cancelled()?;
+        let infos = blocking("update services", || {
+            UPDATE_SERVICES
+                .iter()
+                .map(|name| ((*name).to_string(), services::query(name)))
+                .collect::<Vec<_>>()
+        })
+        .await?;
+        let mut result = ValidationResult::valid("Windows Update services were located");
+        for (name, info) in infos {
+            match info {
+                Ok(info) if info.is_disabled() => {
+                    return Ok(ValidationResult::invalid(format!(
+                        "service '{name}' is disabled; re-enable it before restarting"
+                    )));
+                }
+                Ok(info) => result
+                    .details
+                    .push(format!("{name}: {} ({})", info.state, info.start_type)),
+                Err(err) => result.warnings.push(format!("{name}: {err}")),
+            }
+        }
+        Ok(result)
+    }
+
+    async fn capture_state(
+        &self,
+        _ctx: &RepairContext,
+    ) -> Result<Option<SystemSnapshot>, RepairError> {
+        let state = blocking("update service state", || {
+            UPDATE_SERVICES
+                .iter()
+                .map(|name| {
+                    let value = match services::query(name) {
+                        Ok(info) => serde_json::json!({
+                            "state": info.state,
+                            "start_type": info.start_type,
+                            "running": info.is_running(),
+                        }),
+                        Err(err) => serde_json::json!({ "error": err.to_string() }),
+                    };
+                    ((*name).to_string(), value)
+                })
+                .collect::<serde_json::Map<String, serde_json::Value>>()
+        })
+        .await?;
+        Ok(Some(snapshot(
+            "service_state",
+            "Windows Update services before the restart",
+            serde_json::Value::Object(state),
+        )))
+    }
+
+    async fn execute(&self, ctx: &RepairContext) -> Result<RepairExecution, RepairError> {
+        ctx.check_cancelled()?;
+        let outcome = blocking("update service restart", || {
+            let mut operations = Vec::new();
+            let mut errors = Vec::new();
+            for name in UPDATE_SERVICES {
+                match services::query(name) {
+                    Ok(info) if info.is_running() => {
+                        operations.push(format!("{name} already running"));
+                    }
+                    Ok(_) => match services::start(name) {
+                        Ok(()) => operations.push(format!("StartService({name})")),
+                        Err(err) => errors.push(format!("{name}: {err}")),
+                    },
+                    Err(err) => errors.push(format!("{name}: {err}")),
+                }
+            }
+            (operations, errors)
+        })
+        .await?;
+
+        if !outcome.1.is_empty() {
+            return Err(RepairError::Execution(format!(
+                "some update services could not be started: {}",
+                outcome.1.join("; ")
+            )));
+        }
+        Ok(RepairExecution {
+            summary: "Windows Update services were started".to_string(),
+            operations: outcome.0,
+            output: None,
+            changed: true,
+            requires_reboot: false,
+            snapshot: None,
+        })
+    }
+
+    async fn verify(&self, ctx: &RepairContext) -> Result<VerificationResult, RepairError> {
+        ctx.check_cancelled()?;
+        let infos = blocking("update service verification", || {
+            UPDATE_SERVICES
+                .iter()
+                .map(|name| ((*name).to_string(), services::query(name)))
+                .collect::<Vec<_>>()
+        })
+        .await?;
+        let mut evidence = Vec::new();
+        let mut running = 0usize;
+        for (name, info) in &infos {
+            match info {
+                Ok(info) => {
+                    if info.is_running() {
+                        running += 1;
+                    }
+                    evidence.push(format!("{name}: {}", info.state));
+                }
+                Err(err) => evidence.push(format!("{name}: error {err}")),
+            }
+        }
+        Ok(VerificationResult {
+            resolved: running == UPDATE_SERVICES.len(),
+            summary: format!(
+                "{running} of {} Windows Update services are running",
+                UPDATE_SERVICES.len()
+            ),
+            evidence,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------
 
@@ -468,5 +735,7 @@ pub fn builtin_registry() -> RepairRegistry {
     registry.register(DnsFlushCache);
     registry.register(ServiceStart);
     registry.register(NetRenewDhcp);
+    registry.register(PrintSpoolerRestart);
+    registry.register(WindowsUpdateServicesRestart);
     registry
 }
