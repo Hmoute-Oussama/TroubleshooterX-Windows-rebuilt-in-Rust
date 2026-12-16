@@ -17,12 +17,13 @@ TroubleshooterX modules are **headless engine calls** that run a fixed set of
 probes and return a structured report. Timing them against a GUI wizard is
 therefore not an apples-to-apples comparison. What can be compared honestly:
 
-1. **Probe cost**: how long the automatic checks take (measured below).
+1. **Probe cost against native mechanisms**: how long the equivalent Windows
+   cmdlets take to gather the same data (measured below).
 2. **Coverage**: which Windows troubleshooter corresponds to which module.
 3. **Output**: what the user gets (root cause, evidence, repairs, export).
 
-The Windows-troubleshooter timing column is intentionally left as
-*not measured*; contributors can fill it with the protocol below.
+The GUI-troubleshooter timing column is intentionally left as *not measured*;
+contributors can fill it with the protocol below.
 
 ## Environment
 
@@ -94,6 +95,53 @@ Correlation scales roughly linearly (10 -> 500 findings is ~50x the work for
 ~70x the input), and rendering a full multi-report bundle stays under 0.3 ms.
 
 ## 3. TroubleshooterX vs the Windows troubleshooters
+
+### Native Windows diagnostic mechanisms (measured)
+
+The Windows troubleshooters are GUI-only, but the native PowerShell/cmdlet
+mechanisms behind Windows diagnostics can be timed on the same PC. Each native
+command was run in-process (warm) three times and the median taken; the
+TroubleshooterX column is the median from the live sweep above. Ratio =
+native / TroubleshooterX, so **values above 1 mean TroubleshooterX was faster**.
+
+| Native Windows mechanism | Windows (ms) | TroubleshooterX module | TX (ms) | Ratio |
+| --- | ---: | --- | ---: | ---: |
+| Get-NetIPConfiguration + Test-NetConnection | 581 | network | 244 | 2.4x |
+| Resolve-DnsName + Get-DnsClientServerAddress | 55 | dns | 110 | 0.5x |
+| netsh wlan show interfaces/networks | 161 | wifi | 43 | 3.7x |
+| Get-PnpDevice Bluetooth + Get-Service bthserv | 327 | bluetooth | 141 | 2.3x |
+| Win32_SoundDevice + audio services | 22 | audio | 100 | 0.2x |
+| Get-Printer + Get-Service Spooler | 25 | printing | 140 | 0.2x |
+| Get-Volume + Get-PhysicalDisk + pagefile | 131 | storage | 193 | 0.7x |
+| Get-Service | 104 | services | 350 | 0.3x |
+| Get-PnpDevice -PresentOnly | 345 | devices | 140 | 2.5x |
+| Win32_VideoController + Win32_DesktopMonitor | 42 | display | 326 | 0.1x |
+| Win32_Processor/OS + Get-Process | 1200 | performance | 544 | 2.2x |
+| Get-MpComputerStatus + Get-NetFirewallProfile | 94 | security | 33 | 2.8x |
+| Win32_Battery + powercfg /getactivescheme | 22 | power | 78 | 0.3x |
+| Win32_StartupCommand | 23 | startup | 1 | 23.0x |
+| w32tm /query /status | 12 | time | 88 | 0.1x |
+| Get-ScheduledTask | 652 | task-scheduler | 1 | see note |
+| Get-PnpDevice Camera + Get-Service FrameServer | 328 | camera | 197 | 1.7x |
+| Get-Service wuauserv,UsoSvc,BITS | 3 | windows-update | 7 | 0.4x |
+
+**Totals: native mechanisms 4127 ms vs a full TroubleshooterX sweep of 2677 ms.**
+
+How to read this honestly:
+
+- The native commands only *collect* data. TroubleshooterX modules also
+  analyse it, build findings with severity and confidence, attach evidence and
+  correlate root causes - so the work is not identical.
+- Where a native one-liner is much shallower, the ratio is not a fair "win":
+  `Win32_VideoController` does not enumerate every GDI mode, `Win32_SoundDevice`
+  does not open Core Audio endpoints, and `Get-Service` does not read each
+  service's configuration. Those rows explain why some modules are slower.
+- The `task-scheduler` row is **not equivalent**: `Get-ScheduledTask`
+  materializes every task object, while the module only checks the service,
+  counts task files and reads failures from the event log. Its ratio is not
+  meaningful.
+- The native side is measured warm, in-process. A cold `powershell -Command`
+  adds roughly half a second of process startup to every command.
 
 ### Coverage mapping
 
@@ -176,6 +224,9 @@ cargo run --release -p tx-diagnostics --example bench_probe -- 5 storage
 
 # Criterion micro-benchmarks (HTML reports in target\criterion)
 cargo bench --workspace
+
+# Native Windows cmdlet comparison (writes docs\bench-native.local.md)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bench-native.ps1 -Iterations 3
 ```
 
 `scripts/bench.ps1` runs both and writes the output to

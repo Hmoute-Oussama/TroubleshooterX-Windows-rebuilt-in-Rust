@@ -10,7 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - Benchmark suite: Criterion micro-benchmarks for correlation, evidence
   redaction, history, report rendering and scheduling; a live `bench_probe`
-  example that times all 19 troubleshooters; `docs/BENCHMARKS.md` with the
+  example that times all 19 troubleshooters; a native Windows cmdlet
+  comparison (`scripts/bench-native.ps1`); `docs/BENCHMARKS.md` with the
   measured results and a comparison protocol for the Windows troubleshooters;
   and `scripts/bench.ps1` to reproduce them.
 

@@ -157,6 +157,34 @@ compared fairly with a headless engine call. Their timing column is
 intentionally left unmeasured; [docs/BENCHMARKS.md](docs/BENCHMARKS.md#timing-comparison)
 contains a protocol for contributing honest measurements.
 
+The native cmdlets behind Windows diagnostics *can* be timed on the same PC
+(3 runs, median, warm in-process). Ratio = native / TroubleshooterX, so values
+above 1 mean TroubleshooterX was faster. The native one-liners only gather
+data; they do not diagnose or correlate:
+
+| Native Windows mechanism | Windows | TroubleshooterX | TX | Ratio |
+| --- | ---: | --- | ---: | ---: |
+| Get-NetIPConfiguration + Test-NetConnection | 581 ms | network | 244 ms | 2.4x |
+| netsh wlan show interfaces/networks | 161 ms | wifi | 43 ms | 3.7x |
+| Get-PnpDevice Bluetooth + Get-Service bthserv | 327 ms | bluetooth | 141 ms | 2.3x |
+| Get-PnpDevice -PresentOnly | 345 ms | devices | 140 ms | 2.5x |
+| Win32_Processor/OS + Get-Process | 1200 ms | performance | 544 ms | 2.2x |
+| Get-MpComputerStatus + Get-NetFirewallProfile | 94 ms | security | 33 ms | 2.8x |
+| Win32_StartupCommand | 23 ms | startup | 1 ms | 23x |
+| Get-Service | 104 ms | services | 350 ms | 0.3x |
+| Get-Volume + Get-PhysicalDisk + pagefile | 131 ms | storage | 193 ms | 0.7x |
+| Win32_VideoController + Win32_DesktopMonitor | 42 ms | display | 326 ms | 0.1x |
+| Get-Printer + Get-Service Spooler | 25 ms | printing | 140 ms | 0.2x |
+| Resolve-DnsName + Get-DnsClientServerAddress | 55 ms | dns | 110 ms | 0.5x |
+| w32tm /query /status | 12 ms | time | 88 ms | 0.1x |
+
+**Totals: 4127 ms for the native mechanisms versus 2677 ms for a full
+TroubleshooterX sweep** (the native sum includes `Get-ScheduledTask`, 652 ms).
+Some native one-liners do far less work - `Win32_VideoController` does not
+enumerate display modes, `Win32_SoundDevice` does not open Core Audio - which
+explains the rows where TroubleshooterX is slower. Full table, caveats and the
+manual protocol: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
 | Aspect | Windows troubleshooters | TroubleshooterX |
 | --- | --- | --- |
 | Interaction | click-through wizard | GUI app or headless engine call |
