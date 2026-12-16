@@ -14,6 +14,7 @@ pub mod error;
 pub mod eventlog;
 pub mod net;
 pub mod perf;
+pub mod power;
 pub mod printing;
 pub mod process;
 pub mod registry;

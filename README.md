@@ -38,7 +38,7 @@ The installers are unsigned, so SmartScreen labels them as an unrecognized app.
 Before bypassing the warning, verify the download:
 
 ```powershell
-Get-FileHash .\TroubleshooterX-0.1.0-setup.exe -Algorithm SHA256
+Get-FileHash .\TroubleshooterX-<version>-setup.exe -Algorithm SHA256
 ```
 
 Compare the result with the line for that file in the `SHA256SUMS.txt` attached
@@ -95,14 +95,20 @@ operations for privileged use, but the app does not spawn it automatically yet.
 | Wi-Fi | WLAN service, interfaces, radio state, visible networks, security, events |
 | Bluetooth | Support service, radios, paired/connected devices, PnP devices |
 | Audio | Audio services, Core Audio endpoints and defaults, audio devices |
-| Windows Update | Update services, policies, scan/install history, pending restart, client events |
+| Display | Adapters, current modes, attached monitors, display devices, TDR events |
 | Printing | Spooler, printers, queues, stuck jobs, print events |
-| System files | Core binaries and versions, CBS servicing log, pending servicing restart |
+| Camera | Frame Server, camera devices, app camera permission |
+| Devices | Present devices with problem codes, drivers, PnP events, pending restart |
 | Storage | Volumes and free space, physical disks and SMART predict-failure, paging files, disk events |
 | Services | Core services, auto-start failures with exit codes, stuck transitions, SCM events |
-| Devices | Present devices with problem codes, drivers, PnP events, pending restart |
-| Display | Adapters, current modes, attached monitors, display devices, TDR events |
+| Task Scheduler | Schedule service, task inventory, recent task failures |
 | Performance | Memory and commit pressure, CPU load, top consumers |
+| Power | AC/battery state and power scheme, unexpected shutdowns, crash dumps |
+| Time | Windows Time service, NTP configuration, time zone, Time-Service errors |
+| Windows Update | Update services, policies, scan/install history, pending restart, client events |
+| System files | Core binaries and versions, CBS servicing log, pending servicing restart |
+| Security | Defender, firewall profiles, UAC, Secure Boot, SMB1, Defender events |
+| Startup | Run/RunOnce entries whose executable is missing |
 
 Every finding carries a stable code, severity, confidence, detection method,
 possible cause, recommended actions, an admin requirement and evidence IDs.

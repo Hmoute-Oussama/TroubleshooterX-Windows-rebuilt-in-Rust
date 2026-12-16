@@ -6,6 +6,47 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+Fuller system coverage and repair-target fixes.
+
+### Added
+
+- Six new troubleshooters, bringing the built-in set to nineteen:
+  - **Security and protection**: Defender service and policy state, firewall
+    profiles, UAC, Secure Boot, SMBv1, Defender detection events.
+  - **Power, battery and crash reliability**: AC/battery state, active power
+    scheme, Kernel-Power/BugCheck/unexpected-shutdown events, crash dumps.
+  - **Startup programs**: Run/RunOnce entries whose executable no longer
+    exists, with environment-variable expansion.
+  - **Time and clock synchronization**: Windows Time service, NTP
+    configuration, time zone and UTC offset, Time-Service errors.
+  - **Task Scheduler**: Schedule service, bounded task inventory, recent task
+    failures.
+  - **Camera and webcam**: Frame Server service, camera devices, app camera
+    permission.
+- `tx-platform::power` wrapper (`GetSystemPowerStatus`, active power scheme
+  through PowrProf).
+- Repair recommendations now carry the concrete target they act on.
+- An end-to-end `smoke_probe` example covering diagnostics, history, all export
+  formats, repair gates, scheduler, permissions and plugin discovery.
+
+### Changed
+
+- Demand-start services (Windows Time, Frame Server, Network Location
+  Awareness) that are merely stopped are no longer reported as faults; only
+  disabled or automatic-start failures are findings.
+- Event ID parsing handles XML tags with attributes, so Service Control Manager
+  events show their real IDs.
+
+### Fixed
+
+- Preparing a repair with an empty target now shows a clear validation message
+  instead of `opening service ''`; the UI pre-fills the target and blocks empty
+  submissions.
+- `EnumServicesStatusExW` could fail with access denied because the Service
+  Control Manager was opened without enumerate access.
+
 ## [0.1.0] - 2026-12-16
 
 First public preview.
