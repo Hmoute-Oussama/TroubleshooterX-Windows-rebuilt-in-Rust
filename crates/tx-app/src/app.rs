@@ -771,7 +771,8 @@ impl TxApp {
                             module_icon(id),
                             name,
                             description,
-                            self.running,
+                            self.running && self.active_id.as_deref() == Some(id.as_str()),
+                            !self.running,
                         ) {
                             run_module = Some(id.clone());
                         }

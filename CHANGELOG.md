@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Benchmark suite: Criterion micro-benchmarks for correlation, evidence
+  redaction, history, report rendering and scheduling; a live `bench_probe`
+  example that times all 19 troubleshooters; `docs/BENCHMARKS.md` with the
+  measured results and a comparison protocol for the Windows troubleshooters;
+  and `scripts/bench.ps1` to reproduce them.
+
 ### Changed
 
 - Redesigned the desktop UI to follow the Windows troubleshooter: Fluent
@@ -13,6 +21,11 @@ All notable changes to this project are documented here. The format follows
   Settings-style navigation, card layouts, grouped troubleshooter rows with
   Run buttons, result pages with root cause and collapsible details, and
   Microsoft-style repair approval screens.
+
+### Fixed
+
+- The troubleshooter list now shows "Running…" only for the module that is
+  actually running, and disables the other Run buttons while a run is active.
 
 ## [0.2.0] - 2026-12-16
 

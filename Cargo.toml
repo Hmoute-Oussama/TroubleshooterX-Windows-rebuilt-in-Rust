@@ -37,6 +37,7 @@ tx-plugin-api = { path = "crates/tx-plugin-api" }
 anyhow = "1.0"
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
+criterion = { version = "0.5", features = ["html_reports"] }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = "0.31"
 rusqlite = { version = "0.32", features = ["bundled"] }

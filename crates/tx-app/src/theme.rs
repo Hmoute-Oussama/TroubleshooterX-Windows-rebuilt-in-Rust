@@ -405,6 +405,7 @@ pub fn troubleshooter_row(
     title: &str,
     description: &str,
     running: bool,
+    enabled: bool,
 ) -> bool {
     let p = palette(ui);
     let mut clicked = false;
@@ -417,7 +418,20 @@ pub fn troubleshooter_row(
             ui.label(RichText::new(description).size(12.0).color(p.secondary));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if primary_button(ui, if running { "Running…" } else { "Run" }).clicked() {
+            let button = if running {
+                egui::Button::new(RichText::new("Running…").color(Color32::WHITE)).fill(p.accent)
+            } else if enabled {
+                egui::Button::new(RichText::new("Run").color(Color32::WHITE)).fill(p.accent)
+            } else {
+                egui::Button::new(RichText::new("Run").color(p.secondary)).fill(p.subtle)
+            };
+            if ui
+                .add_enabled(
+                    enabled,
+                    button.corner_radius(4).min_size(egui::vec2(0.0, 30.0)),
+                )
+                .clicked()
+            {
                 clicked = true;
             }
         });

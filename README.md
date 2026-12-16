@@ -160,6 +160,8 @@ cargo run -p tx-diagnostics --example diagnose_probe            # every default 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the crate layout and the
 engine/repair design, [CONTRIBUTING.md](CONTRIBUTING.md) before sending a pull
 request, and [docs/PLUGIN.md](docs/PLUGIN.md) for the plugin manifest format.
+Measured timings and the comparison with the Windows troubleshooters are in
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## License
 

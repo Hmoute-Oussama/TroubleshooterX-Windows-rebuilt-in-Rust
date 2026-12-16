@@ -5,3 +5,4 @@
 *.db-wal
 exports/
 dist/
+docs/*.local.md

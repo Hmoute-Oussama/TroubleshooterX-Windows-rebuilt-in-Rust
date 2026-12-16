@@ -14,3 +14,10 @@ serde_json.workspace = true
 tracing.workspace = true
 chrono.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "scheduling"
+harness = false
