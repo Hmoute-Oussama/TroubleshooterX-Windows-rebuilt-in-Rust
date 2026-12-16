@@ -1,10 +1,11 @@
-//! Application state and egui views.
+//! Application state and views.
 //!
 //! The UI is a thin subscriber to the engine: diagnostic work runs on a Tokio
 //! runtime, results and progress arrive over a channel, and nothing is
-//! displayed that the engine did not produce.
+//! displayed that the engine did not produce. The look follows the Windows
+//! troubleshooter: Segoe UI, Fluent cards, Settings-style navigation.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -16,15 +17,17 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use tx_core::{
-    CheckStatus, DiagnosticConfig, DiagnosticContext, DiagnosticReport, Engine, Finding,
-    ProgressEvent, ProgressSink, RecommendedAction, RepairContext, Severity,
+    DiagnosticConfig, DiagnosticContext, DiagnosticReport, Engine, Finding, ProgressEvent,
+    ProgressSink, RecommendedAction, RepairContext,
 };
 use tx_history::{HistoryStore, RepairSummary, ReportSummary};
 use tx_permissions::PermissionStatus;
 use tx_platform::system::{self, OsInfo};
-use tx_plugin_api::{PluginDescriptor, PluginPolicy};
+use tx_plugin_api::{PluginDescriptor, PluginPolicy, PluginStatus};
 use tx_repair::{builtin_manager, PreparedRepair, RepairManager, RepairOutcome};
 use tx_reporting::{ReportBundle, ReportFormat};
+
+use crate::theme::{self, glyph};
 
 /// Messages sent from the worker runtime back to the UI thread.
 enum WorkerMsg {
@@ -54,6 +57,25 @@ enum Theme {
     Light,
 }
 
+/// Groups shown on the troubleshooter page, in Windows order.
+const CATEGORIES: &[(&str, &[&str])] = &[
+    ("Connectivity", &["network", "dns", "wifi", "bluetooth"]),
+    (
+        "Hardware and sound",
+        &[
+            "audio", "display", "printing", "camera", "devices", "storage",
+        ],
+    ),
+    (
+        "System and security",
+        &["windows-update", "system-files", "security", "startup"],
+    ),
+    (
+        "Performance and reliability",
+        &["services", "task-scheduler", "performance", "power", "time"],
+    ),
+];
+
 pub struct TxApp {
     runtime: tokio::runtime::Runtime,
     engine: Engine,
@@ -66,7 +88,6 @@ pub struct TxApp {
     theme_applied: Option<Theme>,
     screen: Screen,
 
-    selected_modules: BTreeSet<String>,
     running: bool,
     active_id: Option<String>,
     cancel: Option<CancellationToken>,
@@ -94,6 +115,8 @@ pub struct TxApp {
 
 impl TxApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
+
         let registry = tx_diagnostics::builtin_registry();
         let engine = Engine::new(Arc::new(registry), DiagnosticConfig::default());
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -119,8 +142,7 @@ impl TxApp {
         let os = system::os_info();
         let (tx, rx) = mpsc::channel();
 
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        egui_extras_style(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx, false);
 
         Self {
             runtime,
@@ -129,10 +151,9 @@ impl TxApp {
             permissions,
             os,
             data_dir,
-            theme: Theme::Dark,
-            theme_applied: Some(Theme::Dark),
+            theme: Theme::Light,
+            theme_applied: Some(Theme::Light),
             screen: Screen::Dashboard,
-            selected_modules: BTreeSet::new(),
             running: false,
             active_id: None,
             cancel: None,
@@ -370,224 +391,313 @@ impl TxApp {
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
         if self.theme_applied != Some(self.theme) {
-            ctx.set_visuals(match self.theme {
-                Theme::Dark => egui::Visuals::dark(),
-                Theme::Light => egui::Visuals::light(),
-            });
+            theme::apply(ctx, self.theme == Theme::Dark);
             self.theme_applied = Some(self.theme);
         }
     }
 
     // -----------------------------------------------------------------
-    // Views
+    // Chrome
     // -----------------------------------------------------------------
 
     fn top_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("TroubleshooterX").size(20.0).strong());
-                ui.label(RichText::new("Windows diagnostics and repair").weak());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let theme_label = match self.theme {
-                        Theme::Dark => "Light theme",
-                        Theme::Light => "Dark theme",
-                    };
-                    if ui.button(theme_label).clicked() {
-                        self.theme = match self.theme {
-                            Theme::Dark => Theme::Light,
-                            Theme::Light => Theme::Dark,
+        let p = theme::palette_for(self.theme == Theme::Dark);
+        egui::TopBottomPanel::top("top")
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg)
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(theme::icon(glyph::REPAIR, 20.0).color(p.accent));
+                    ui.label(theme::semibold("TroubleshooterX").size(18.0));
+                    ui.label(
+                        RichText::new("Windows diagnostics and repair")
+                            .size(12.0)
+                            .color(p.secondary),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let theme_label = match self.theme {
+                            Theme::Dark => "Light",
+                            Theme::Light => "Dark",
                         };
-                    }
-                    if self.permissions.elevated {
-                        ui.colored_label(Color32::from_rgb(88, 166, 255), "Administrator");
-                    } else {
-                        ui.colored_label(
-                            Color32::from_rgb(160, 160, 170),
-                            "Standard user (read-only)",
-                        );
-                    }
-                    if self.running {
-                        ui.spinner();
-                    }
+                        if theme::link_button(ui, theme_label).clicked() {
+                            self.theme = match self.theme {
+                                Theme::Dark => Theme::Light,
+                                Theme::Light => Theme::Dark,
+                            };
+                        }
+                        if self.permissions.elevated {
+                            ui.label(theme::icon(glyph::SHIELD, 14.0).color(p.success));
+                            ui.label(RichText::new("Administrator").size(12.0).color(p.success));
+                        } else {
+                            ui.label(theme::icon(glyph::ADMIN, 14.0).color(p.secondary));
+                            ui.label(RichText::new("Standard user").size(12.0).color(p.secondary));
+                        }
+                        if self.running {
+                            ui.spinner();
+                        }
+                    });
                 });
             });
-            ui.add_space(4.0);
-        });
+    }
+
+    fn nav_item(&mut self, ui: &mut egui::Ui, screen: Screen, glyph_text: &str, label: &str) {
+        let p = theme::palette(ui);
+        let selected = self.screen == screen;
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+        if response.clicked() {
+            self.screen = screen;
+        }
+        let hovered = response.hovered();
+        let fill = if selected {
+            p.selected
+        } else if hovered {
+            p.subtle
+        } else {
+            Color32::TRANSPARENT
+        };
+        if fill != Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, 6, fill);
+        }
+        if selected {
+            let bar = egui::Rect::from_min_size(
+                rect.left_top() + egui::vec2(0.0, 9.0),
+                egui::vec2(3.0, rect.height() - 18.0),
+            );
+            ui.painter().rect_filled(bar, 2, p.accent);
+        }
+        ui.painter().text(
+            rect.left_center() + egui::vec2(16.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            glyph_text,
+            egui::FontId::new(16.0, theme::icons_family()),
+            if selected { p.accent } else { p.secondary },
+        );
+        ui.painter().text(
+            rect.left_center() + egui::vec2(44.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::new(
+                14.0,
+                if selected {
+                    theme::semibold_family()
+                } else {
+                    egui::FontFamily::Proportional
+                },
+            ),
+            p.text,
+        );
     }
 
     fn nav_panel(&mut self, ctx: &egui::Context) {
+        let p = theme::palette_for(self.theme == Theme::Dark);
         egui::SidePanel::left("nav")
-            .resizable(true)
-            .default_width(205.0)
-            .width_range(160.0..=280.0)
+            .resizable(false)
+            .exact_width(212.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.bg)
+                    .inner_margin(egui::Margin::symmetric(8, 10)),
+            )
             .show(ctx, |ui| {
-                ui.add_space(10.0);
-                for (screen, label) in [
-                    (Screen::Dashboard, "Dashboard"),
-                    (Screen::Troubleshooters, "Troubleshooters"),
-                    (Screen::Results, "Results"),
-                    (Screen::Repairs, "Repairs"),
-                    (Screen::History, "History"),
-                    (Screen::Settings, "Settings"),
-                ] {
-                    let text = RichText::new(label).size(15.0);
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 30.0],
-                            egui::SelectableLabel::new(self.screen == screen, text),
-                        )
-                        .clicked()
-                    {
-                        self.screen = screen;
-                    }
+                let nav = [
+                    (Screen::Dashboard, glyph::HOME, "Home"),
+                    (Screen::Troubleshooters, glyph::REPAIR, "Troubleshooters"),
+                    (Screen::Results, glyph::CHECK, "Results"),
+                    (Screen::Repairs, glyph::SHIELD, "Repairs"),
+                    (Screen::History, glyph::HISTORY, "History"),
+                    (Screen::Settings, glyph::SETTINGS, "Settings"),
+                ];
+                for (screen, glyph_text, label) in nav {
+                    self.nav_item(ui, screen, glyph_text, label);
                 }
+
                 ui.add_space(12.0);
                 ui.separator();
                 ui.add_space(8.0);
-                ui.label(RichText::new("Status").strong());
-                ui.label(RichText::new(&self.status).small());
+                ui.label(
+                    RichText::new("Status")
+                        .size(12.0)
+                        .color(p.secondary)
+                        .family(theme::semibold_family()),
+                );
+                ui.label(RichText::new(&self.status).size(12.0));
                 if let Some(id) = &self.active_id {
-                    ui.label(RichText::new(id).small().weak());
+                    ui.label(RichText::new(id).size(11.0).color(p.secondary));
                 }
-                if self.running && ui.button("Cancel run").clicked() {
+                if self.running && theme::secondary_button(ui, "Cancel run").clicked() {
                     self.cancel_run();
                 }
-                ui.add_space(8.0);
                 if !self.errors.is_empty() {
-                    ui.colored_label(
-                        Color32::from_rgb(220, 120, 90),
-                        format!("{} error(s) this session", self.errors.len()),
+                    ui.label(
+                        RichText::new(format!("{} error(s)", self.errors.len()))
+                            .size(11.0)
+                            .color(p.error),
                     );
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(env!("CARGO_PKG_VERSION")).small().weak());
-                    ui.label(RichText::new("Offline by design").small().weak());
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                            .size(11.0)
+                            .color(p.secondary),
+                    );
+                    ui.label(
+                        RichText::new("Offline by design")
+                            .size(11.0)
+                            .color(p.secondary),
+                    );
                 });
             });
     }
 
-    fn dashboard(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Dashboard");
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(format!(
-                "{} - {} {} (build {}) - {}",
-                self.os.computer_name,
-                self.os.os_name,
-                self.os.display_version,
-                self.os.build,
-                self.os.architecture
-            ))
-            .weak(),
-        );
-        ui.add_space(10.0);
+    // -----------------------------------------------------------------
+    // Pages
+    // -----------------------------------------------------------------
 
-        let module_count = self.engine.registry().ids().len();
-        let latest_findings: usize = self.reports.first().map(|r| r.findings.len()).unwrap_or(0);
-        let latest_roots: usize = self
-            .reports
-            .first()
-            .map(|r| r.root_causes.len())
-            .unwrap_or(0);
+    fn dashboard(&mut self, ui: &mut egui::Ui) {
+        let p = theme::palette(ui);
+        theme::page_header(
+            ui,
+            "Troubleshoot",
+            Some("Keep your PC running smoothly. TroubleshooterX checks Windows and explains what it finds."),
+        );
+
         let mut run_quick = false;
         let mut run_all = false;
-        let mut run_selected: Option<Vec<String>> = None;
+        theme::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(theme::icon(glyph::SHIELD, 30.0).color(p.accent));
+                ui.vertical(|ui| {
+                    ui.label(theme::semibold("Recommended troubleshooting").size(17.0));
+                    ui.label(
+                        RichText::new(
+                            "Scan the most common sources of trouble: connectivity, name resolution, storage and the devices behind them.",
+                        )
+                        .size(13.0)
+                        .color(p.secondary),
+                    );
+                });
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if theme::primary_button(ui, "Run quick scan")
+                    .on_hover_text("Network, DNS and storage")
+                    .clicked()
+                {
+                    run_quick = true;
+                }
+                if theme::secondary_button(ui, "Run all troubleshooters").clicked() {
+                    run_all = true;
+                }
+            });
+        });
 
-        ui.horizontal_wrapped(|ui| {
-            stat_card(ui, "Troubleshooters", &module_count.to_string(), None);
-            stat_card(
-                ui,
-                "Runs this session",
-                &self.reports.len().to_string(),
-                None,
-            );
-            stat_card(ui, "Latest findings", &latest_findings.to_string(), None);
-            stat_card(ui, "Latest root causes", &latest_roots.to_string(), None);
+        if self.running {
+            ui.add_space(10.0);
+            theme::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(theme::semibold("Running diagnostics").size(15.0));
+                });
+                ui.add(
+                    egui::ProgressBar::new(0.35).animate(true).text(
+                        self.active_id
+                            .clone()
+                            .unwrap_or_else(|| "Working…".to_string()),
+                    ),
+                );
+                if let Some(last) = self.progress.last() {
+                    ui.label(RichText::new(last).size(12.0).color(p.secondary));
+                }
+            });
+        }
+
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            ui.label(theme::semibold("Device").size(15.0));
+            egui::Grid::new("dashboard-device")
+                .num_columns(2)
+                .spacing([24.0, 4.0])
+                .show(ui, |ui| {
+                    theme::definition_row(ui, "Name", &self.os.computer_name);
+                    theme::definition_row(
+                        ui,
+                        "Windows",
+                        &format!(
+                            "{} {} (build {})",
+                            self.os.os_name, self.os.display_version, self.os.build
+                        ),
+                    );
+                    theme::definition_row(ui, "Architecture", &self.os.architecture);
+                    theme::definition_row(
+                        ui,
+                        "Privileges",
+                        if self.permissions.elevated {
+                            "Administrator"
+                        } else {
+                            "Standard user (read-only diagnostics)"
+                        },
+                    );
+                    theme::definition_row(ui, "Data", &self.data_dir.display().to_string());
+                });
         });
 
         ui.add_space(10.0);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.heading("Quick actions");
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                run_quick = ui
-                    .add_enabled(
-                        !self.running,
-                        egui::Button::new("Quick scan (network, DNS, storage)"),
-                    )
-                    .clicked();
-                run_all = ui
-                    .add_enabled(!self.running, egui::Button::new("Run every troubleshooter"))
-                    .clicked();
-                let selected: Vec<String> = self.selected_modules.iter().cloned().collect();
-                if ui
-                    .add_enabled(
-                        !self.running && !selected.is_empty(),
-                        egui::Button::new(format!("Run selected ({})", selected.len())),
-                    )
-                    .clicked()
-                {
-                    run_selected = Some(selected);
+        theme::section(ui, "Recent results");
+        theme::card(ui, |ui| {
+            if self.reports.is_empty() {
+                theme::empty_state(
+                    ui,
+                    glyph::REPAIR,
+                    "No results yet",
+                    "Run a troubleshooter to see findings, evidence and recommended actions here.",
+                );
+            } else {
+                let latest: Vec<DiagnosticReport> = self.reports.iter().take(4).cloned().collect();
+                for (index, report) in latest.iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    let ok = report.findings.is_empty();
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            theme::icon(if ok { glyph::CHECK } else { glyph::WARNING }, 16.0)
+                                .color(if ok { p.success } else { p.warning }),
+                        );
+                        ui.vertical(|ui| {
+                            ui.label(theme::semibold(&report.troubleshooter_name).size(14.0));
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} - {} finding(s) - {} ms",
+                                    report.finished_at.format("%Y-%m-%d %H:%M"),
+                                    report.findings.len(),
+                                    report.duration_ms
+                                ))
+                                .size(12.0)
+                                .color(p.secondary),
+                            );
+                        });
+                    });
                 }
-            });
-            if self.running {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.add(
-                        egui::ProgressBar::new(0.35)
-                            .animate(true)
-                            .text("Running diagnostics"),
-                    );
-                });
-                if let Some(last) = self.progress.last() {
-                    ui.label(RichText::new(last).small().weak());
+                ui.add_space(4.0);
+                if theme::link_button(ui, "Open results").clicked() {
+                    self.screen = Screen::Results;
                 }
             }
         });
 
-        if !self.progress.is_empty() || !self.errors.is_empty() {
-            ui.add_space(8.0);
-            egui::CollapsingHeader::new("Session log")
-                .default_open(self.running)
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(180.0)
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| {
-                            for line in &self.progress {
-                                ui.label(RichText::new(line).small().monospace());
-                            }
-                            for error in &self.errors {
-                                ui.colored_label(
-                                    Color32::from_rgb(230, 130, 100),
-                                    RichText::new(error).small().monospace(),
-                                );
-                            }
-                        });
-                });
-        }
-
-        ui.add_space(8.0);
-        ui.heading("Latest findings");
-        if let Some(report) = self.reports.first() {
-            if report.findings.is_empty() {
-                ui.label("The latest run reported no problems.");
-            }
-            for finding in report.findings.iter().take(8) {
-                ui.horizontal_wrapped(|ui| {
-                    severity_badge(ui, finding.severity);
-                    ui.label(RichText::new(&finding.title).strong());
-                    ui.label(RichText::new(format!("({})", finding.code)).small().weak());
-                });
-            }
-            if ui.button("Open full results").clicked() {
-                self.screen = Screen::Results;
-            }
-        } else {
-            ui.label("No diagnostic has run in this session yet.");
+        if !self.errors.is_empty() {
+            ui.add_space(10.0);
+            theme::card(ui, |ui| {
+                ui.label(theme::semibold("Errors in this session").size(15.0));
+                for error in &self.errors {
+                    ui.label(RichText::new(error).size(12.0).color(p.error));
+                }
+            });
         }
 
         if run_quick {
@@ -600,86 +710,100 @@ impl TxApp {
             let ids = self.engine.registry().ids();
             self.start_run(ids, ui.ctx());
         }
-        if let Some(ids) = run_selected {
-            self.start_run(ids, ui.ctx());
-        }
     }
 
     fn troubleshooters_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Troubleshooters");
-        ui.label(RichText::new("Read-only diagnostics. Repairs are proposed separately.").weak());
-        ui.add_space(8.0);
+        let p = theme::palette(ui);
+        theme::page_header(
+            ui,
+            "Other troubleshooters",
+            Some("If a specific part of Windows is not working, run its troubleshooter."),
+        );
 
-        let modules = self.engine.registry().list();
-        let mut run_selected: Option<Vec<String>> = None;
-        let mut run_all = false;
-        ui.horizontal_wrapped(|ui| {
-            let selected: Vec<String> = self.selected_modules.iter().cloned().collect();
-            if ui
-                .add_enabled(
-                    !self.running && !selected.is_empty(),
-                    egui::Button::new(format!("Run selected ({})", selected.len())),
+        let modules: Vec<(String, String, String)> = self
+            .engine
+            .registry()
+            .list()
+            .iter()
+            .map(|module| {
+                (
+                    module.id().to_string(),
+                    module.name().to_string(),
+                    module.description().to_string(),
                 )
-                .clicked()
-            {
-                run_selected = Some(selected);
-            }
+            })
+            .collect();
+        let mut run_module: Option<String> = None;
+        let mut run_all = false;
+
+        ui.horizontal(|ui| {
             if ui
                 .add_enabled(!self.running, egui::Button::new("Run all"))
                 .clicked()
             {
                 run_all = true;
             }
-            if ui.button("Select all").clicked() {
-                self.selected_modules = modules.iter().map(|m| m.id().to_string()).collect();
-            }
-            if ui.button("Clear selection").clicked() {
-                self.selected_modules.clear();
-            }
+            ui.label(
+                RichText::new(format!("{} troubleshooters", modules.len()))
+                    .size(12.0)
+                    .color(p.secondary),
+            );
         });
+        ui.add_space(6.0);
 
-        ui.add_space(8.0);
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for module in &modules {
-                let id = module.id().to_string();
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let mut checked = self.selected_modules.contains(&id);
-                        if ui.checkbox(&mut checked, "").changed() {
-                            if checked {
-                                self.selected_modules.insert(id.clone());
-                            } else {
-                                self.selected_modules.remove(&id);
-                            }
+            for (category, ids) in CATEGORIES {
+                let in_group: Vec<&(String, String, String)> = modules
+                    .iter()
+                    .filter(|(id, _, _)| ids.contains(&id.as_str()))
+                    .collect();
+                if in_group.is_empty() {
+                    continue;
+                }
+                theme::section(ui, category);
+                theme::card(ui, |ui| {
+                    for (index, (id, name, description)) in in_group.iter().enumerate() {
+                        if index > 0 {
+                            ui.separator();
                         }
-                        ui.label(RichText::new(module.name()).strong());
-                        ui.label(RichText::new(format!("({})", module.id())).small().weak());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!("{:?}", module.subsystem()))
-                                    .small()
-                                    .weak(),
-                            );
-                        });
-                    });
-                    ui.label(RichText::new(module.description()).small());
+                        if theme::troubleshooter_row(
+                            ui,
+                            module_icon(id),
+                            name,
+                            description,
+                            self.running,
+                        ) {
+                            run_module = Some(id.clone());
+                        }
+                    }
                 });
             }
         });
 
-        if let Some(ids) = run_selected {
-            self.start_run(ids, ui.ctx());
+        if let Some(id) = run_module {
+            self.start_run(vec![id], ui.ctx());
         }
         if run_all {
-            let ids = modules.iter().map(|m| m.id().to_string()).collect();
+            let ids = modules.iter().map(|(id, _, _)| id.clone()).collect();
             self.start_run(ids, ui.ctx());
         }
     }
 
     fn results_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Results");
+        let p = theme::palette(ui);
+        theme::page_header(ui, "Troubleshooting results", None);
         if self.reports.is_empty() {
-            ui.label("No report yet. Run a troubleshooter first.");
+            theme::card(ui, |ui| {
+                theme::empty_state(
+                    ui,
+                    glyph::CHECK,
+                    "No results yet",
+                    "Run a troubleshooter first; its findings and evidence appear here.",
+                );
+                if theme::link_button(ui, "Go to troubleshooters").clicked() {
+                    self.screen = Screen::Troubleshooters;
+                }
+            });
             return;
         }
 
@@ -705,7 +829,7 @@ impl TxApp {
             .map(|(_, label)| label.clone())
             .unwrap_or_default();
         egui::ComboBox::from_id_salt("report-picker")
-            .width(420.0)
+            .width(440.0)
             .selected_text(selected_label)
             .show_ui(ui, |ui| {
                 for (id, label) in &options {
@@ -724,43 +848,71 @@ impl TxApp {
             return;
         };
 
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{} checks - {} findings - {} root causes - {} ms",
-                    report.checks.len(),
-                    report.findings.len(),
-                    report.root_causes.len(),
-                    report.duration_ms
-                ))
-                .weak(),
-            );
-            for format in [
-                ReportFormat::Text,
-                ReportFormat::Markdown,
-                ReportFormat::Json,
-                ReportFormat::Html,
-            ] {
-                if ui.button(format!("Export {}", format.label())).clicked() {
-                    self.export(&report, format);
+        ui.add_space(8.0);
+        let ok = report.findings.is_empty();
+        theme::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    theme::icon(if ok { glyph::CHECK } else { glyph::WARNING }, 30.0)
+                        .color(if ok { p.success } else { p.warning }),
+                );
+                ui.vertical(|ui| {
+                    ui.label(
+                        theme::semibold(if ok {
+                            "Troubleshooter completed"
+                        } else {
+                            "Problems found"
+                        })
+                        .size(19.0),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "{} - {} checks - {} ms",
+                            report.troubleshooter_name,
+                            report.checks.len(),
+                            report.duration_ms
+                        ))
+                        .size(12.0)
+                        .color(p.secondary),
+                    );
+                });
+            });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                for format in [
+                    ReportFormat::Text,
+                    ReportFormat::Markdown,
+                    ReportFormat::Json,
+                    ReportFormat::Html,
+                ] {
+                    if theme::secondary_button(ui, format!("Export {}", format.label())).clicked() {
+                        self.export(&report, format);
+                    }
                 }
+            });
+            if let Some(status) = &self.export_status {
+                ui.label(RichText::new(status).size(11.0).color(p.secondary));
             }
         });
-        if let Some(status) = &self.export_status {
-            ui.label(RichText::new(status).small().weak());
-        }
 
+        ui.add_space(10.0);
         egui::ScrollArea::vertical().show(ui, |ui| self.render_report(ui, &report));
     }
 
     fn render_report(&mut self, ui: &mut egui::Ui, report: &DiagnosticReport) {
+        let p = theme::palette(ui);
+
         if !report.root_causes.is_empty() {
-            ui.add_space(6.0);
-            ui.heading("Root causes");
+            theme::section(ui, "Root cause");
             for root in &report.root_causes {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(RichText::new(&root.title).strong());
+                theme::card(ui, |ui| {
+                    ui.label(
+                        RichText::new("ROOT CAUSE")
+                            .size(11.0)
+                            .color(p.accent)
+                            .family(theme::semibold_family()),
+                    );
+                    ui.label(theme::semibold(&root.title).size(16.0));
                     ui.label(
                         RichText::new(format!(
                             "{} - {:?} - {} symptom(s)",
@@ -768,137 +920,123 @@ impl TxApp {
                             root.confidence,
                             root.symptom_finding_ids.len()
                         ))
-                        .small()
-                        .weak(),
+                        .size(12.0)
+                        .color(p.secondary),
                     );
                     ui.label(&root.explanation);
                 });
             }
         }
 
-        ui.add_space(6.0);
-        ui.heading("Findings");
+        theme::section(
+            ui,
+            if report.findings.is_empty() {
+                "Findings"
+            } else {
+                "Problems found"
+            },
+        );
         if report.findings.is_empty() {
-            ui.label("No problem was found.");
+            theme::card(ui, |ui| {
+                ui.label("Windows reported no problems in the checked areas.");
+            });
         }
         for finding in &report.findings {
             self.finding_card(ui, report, finding);
         }
 
-        ui.add_space(6.0);
-        ui.heading("Checks");
-        for check in &report.checks {
-            ui.horizontal_wrapped(|ui| {
-                let color = match check.status {
-                    CheckStatus::Passed => Color32::from_rgb(110, 180, 110),
-                    CheckStatus::Warning => Color32::from_rgb(220, 180, 90),
-                    CheckStatus::Failed | CheckStatus::Error => Color32::from_rgb(220, 110, 90),
-                    _ => Color32::from_rgb(150, 150, 160),
-                };
-                ui.colored_label(color, format!("[{}]", check.status.label()));
-                ui.label(RichText::new(&check.id).monospace().small());
-                ui.label(RichText::new(&check.detail).small());
-                ui.label(
-                    RichText::new(format!("{} ms", check.duration_ms))
-                        .small()
-                        .weak(),
-                );
-            });
-        }
-
-        if !report.evidence.is_empty() {
-            ui.add_space(6.0);
-            ui.heading("Evidence");
-            for item in &report.evidence {
-                let json = serde_json::to_string_pretty(&item.value).unwrap_or_default();
-                egui::CollapsingHeader::new(format!(
-                    "{} [{}] {}",
-                    item.source, item.category, item.description
-                ))
-                .id_salt(item.id)
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "{}{}",
-                            item.id,
-                            if item.truncated { " (truncated)" } else { "" }
-                        ))
-                        .small()
-                        .weak(),
-                    );
-                    egui::ScrollArea::horizontal().show(ui, |ui| {
-                        ui.monospace(json);
-                    });
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(theme::semibold("View detailed information"))
+            .default_open(false)
+            .show(ui, |ui| {
+                theme::section(ui, "Checks");
+                theme::card(ui, |ui| {
+                    for check in &report.checks {
+                        let color = theme::status_color(p, check.status);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                theme::icon(theme::status_glyph(check.status), 14.0).color(color),
+                            );
+                            ui.label(theme::semibold(&check.id).size(13.0));
+                            ui.label(RichText::new(&check.detail).size(12.0).color(p.secondary));
+                            ui.label(
+                                RichText::new(format!("{} ms", check.duration_ms))
+                                    .size(11.0)
+                                    .color(p.secondary),
+                            );
+                        });
+                    }
                 });
-            }
-        }
 
-        if !report.notes.is_empty() {
-            ui.add_space(6.0);
-            ui.heading("Notes");
-            for note in &report.notes {
-                ui.label(format!("- {note}"));
-            }
-        }
+                if !report.evidence.is_empty() {
+                    theme::section(ui, "Evidence");
+                    for item in &report.evidence {
+                        let json = serde_json::to_string_pretty(&item.value).unwrap_or_default();
+                        egui::CollapsingHeader::new(format!(
+                            "{} - {}",
+                            item.source, item.description
+                        ))
+                        .id_salt(item.id)
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} [{}]{}",
+                                    item.id,
+                                    item.category,
+                                    if item.truncated { " (truncated)" } else { "" }
+                                ))
+                                .size(11.0)
+                                .color(p.secondary),
+                            );
+                            egui::ScrollArea::horizontal().show(ui, |ui| {
+                                ui.monospace(json);
+                            });
+                        });
+                    }
+                }
 
-        if !report.collection_errors.is_empty() {
-            ui.add_space(6.0);
-            ui.heading("Collection errors");
-            for error in &report.collection_errors {
-                ui.colored_label(Color32::from_rgb(220, 130, 100), error);
-            }
-        }
+                if !report.notes.is_empty() {
+                    theme::section(ui, "Notes");
+                    for note in &report.notes {
+                        ui.label(format!("- {note}"));
+                    }
+                }
+
+                if !report.collection_errors.is_empty() {
+                    theme::section(ui, "Collection errors");
+                    for error in &report.collection_errors {
+                        ui.label(RichText::new(error).size(12.0).color(p.error));
+                    }
+                }
+            });
     }
 
     fn finding_card(&mut self, ui: &mut egui::Ui, report: &DiagnosticReport, finding: &Finding) {
-        let title = format!(
-            "{} {}",
-            if finding.is_root_cause { "[ROOT]" } else { "" },
-            finding.title
-        );
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+        let p = theme::palette(ui);
+        theme::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                severity_badge(ui, finding.severity);
-                ui.label(RichText::new(title).strong());
+                ui.label(
+                    theme::icon(theme::severity_glyph(finding.severity), 18.0)
+                        .color(theme::severity_color(p, finding.severity)),
+                );
+                ui.label(theme::semibold(&finding.title).size(15.0));
                 ui.label(
                     RichText::new(format!("{} - {:?}", finding.code, finding.confidence))
-                        .small()
-                        .weak(),
+                        .size(11.0)
+                        .color(p.secondary),
                 );
                 if finding.requires_admin {
-                    ui.label(RichText::new("admin").small().weak());
+                    ui.label(theme::icon(glyph::SHIELD, 13.0).color(p.secondary));
                 }
             });
             ui.label(&finding.description);
-            egui::CollapsingHeader::new("Details")
-                .id_salt(finding.id)
-                .show(ui, |ui| {
-                    ui.label(format!("Subsystem: {:?}", finding.subsystem));
-                    ui.label(format!("Detection: {}", finding.detection_method));
-                    if let Some(cause) = &finding.possible_cause {
-                        ui.label(format!("Possible cause: {cause}"));
-                    }
-                    if !finding.dependencies.is_empty() {
-                        ui.label(format!("Depends on: {}", finding.dependencies.join(", ")));
-                    }
-                    if let Some(parent) = finding.symptom_of {
-                        ui.label(format!("Symptom of finding {parent}"));
-                    }
-                    let evidence = report.evidence_for(finding);
-                    if evidence.is_empty() {
-                        ui.label(RichText::new("No evidence linked").small().weak());
-                    } else {
-                        for item in evidence {
-                            ui.label(
-                                RichText::new(format!(
-                                    "Evidence {}: {} ({})",
-                                    item.id, item.description, item.source
-                                ))
-                                .small(),
-                            );
-                        }
-                    }
-                });
+            if let Some(cause) = &finding.possible_cause {
+                ui.label(
+                    RichText::new(format!("Possible cause: {cause}"))
+                        .size(12.0)
+                        .color(p.secondary),
+                );
+            }
 
             for action in &finding.recommended_actions {
                 match &action.repair_id {
@@ -907,13 +1045,49 @@ impl TxApp {
                     }
                     None => {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("Manual:").strong().small());
-                            ui.label(RichText::new(&action.label).small());
-                            ui.label(RichText::new(&action.explanation).small().weak());
+                            ui.label(theme::icon(glyph::INFO, 13.0).color(p.accent));
+                            ui.label(theme::semibold(&action.label).size(12.0));
+                            ui.label(
+                                RichText::new(&action.explanation)
+                                    .size(12.0)
+                                    .color(p.secondary),
+                            );
                         });
                     }
                 }
             }
+
+            egui::CollapsingHeader::new("Details")
+                .id_salt(finding.id)
+                .show(ui, |ui| {
+                    ui.label(format!("Subsystem: {:?}", finding.subsystem));
+                    ui.label(format!("Detection: {}", finding.detection_method));
+                    if !finding.dependencies.is_empty() {
+                        ui.label(format!("Depends on: {}", finding.dependencies.join(", ")));
+                    }
+                    if let Some(parent) = finding.symptom_of {
+                        ui.label(format!("Symptom of finding {parent}"));
+                    }
+                    let evidence = report.evidence_for(finding);
+                    if evidence.is_empty() {
+                        ui.label(
+                            RichText::new("No evidence linked")
+                                .size(11.0)
+                                .color(p.secondary),
+                        );
+                    } else {
+                        for item in evidence {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} - {} ({})",
+                                    item.id, item.description, item.source
+                                ))
+                                .size(11.0)
+                                .color(p.secondary),
+                            );
+                        }
+                    }
+                });
         });
     }
 
@@ -924,6 +1098,7 @@ impl TxApp {
         action: &RecommendedAction,
         repair_id: String,
     ) {
+        let p = theme::palette(ui);
         let mut target_value = {
             let entry = self.repair_targets.entry(finding.id).or_insert_with(|| {
                 action
@@ -936,44 +1111,42 @@ impl TxApp {
         let target_needed = needs_target(&repair_id);
         let target_missing = target_needed && target_value.trim().is_empty();
         let mut requested = false;
+
         ui.horizontal_wrapped(|ui| {
             if target_needed {
-                ui.label(RichText::new("Target:").small());
+                ui.label(RichText::new("Target").size(12.0).color(p.secondary));
                 ui.add(
                     egui::TextEdit::singleline(&mut target_value)
                         .desired_width(170.0)
                         .hint_text("service name or interface index"),
                 );
                 if target_missing {
-                    ui.label(
-                        RichText::new("required")
-                            .small()
-                            .color(Color32::from_rgb(220, 160, 90)),
-                    );
+                    ui.label(RichText::new("required").size(11.0).color(p.warning));
                 }
             }
             if ui
                 .add_enabled(
                     !self.running && !self.repair_pending() && !target_missing,
-                    egui::Button::new(format!("Prepare: {}", action.label)),
+                    egui::Button::new(
+                        RichText::new(format!("Prepare: {}", action.label)).color(Color32::WHITE),
+                    )
+                    .fill(p.accent)
+                    .corner_radius(4),
                 )
                 .clicked()
             {
                 requested = true;
             }
             if action.requires_admin && !self.permissions.elevated {
+                ui.label(theme::icon(glyph::SHIELD, 12.0).color(p.warning));
                 ui.label(
                     RichText::new("requires elevation")
-                        .small()
-                        .color(Color32::from_rgb(220, 160, 90)),
+                        .size(11.0)
+                        .color(p.warning),
                 );
             }
             if action.disruptive {
-                ui.label(
-                    RichText::new("disruptive")
-                        .small()
-                        .color(Color32::from_rgb(220, 160, 90)),
-                );
+                ui.label(RichText::new("disruptive").size(11.0).color(p.warning));
             }
         });
         self.repair_targets.insert(finding.id, target_value.clone());
@@ -990,20 +1163,21 @@ impl TxApp {
     }
 
     fn repairs_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Repairs");
-        ui.label(
-            RichText::new(
-                "A repair runs only after explicit approval. Every run captures state, executes one documented operation and verifies the result.",
-            )
-            .weak(),
+        let p = theme::palette(ui);
+        theme::page_header(
+            ui,
+            "Repairs",
+            Some("Review and approve repairs. Nothing runs without your approval, and every result is verified."),
         );
-        ui.add_space(8.0);
 
         let mut approve = false;
         let mut discard = false;
         if let Some(prepared) = self.prepared.clone() {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.heading(&prepared.record.action_title);
+            theme::card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::icon(glyph::REPAIR, 20.0).color(p.accent));
+                    ui.label(theme::semibold(&prepared.record.action_title).size(17.0));
+                });
                 ui.label(
                     RichText::new(format!(
                         "{} - risk {} - admin {} - disruptive {}",
@@ -1012,47 +1186,58 @@ impl TxApp {
                         prepared.action.requires_admin(),
                         prepared.action.disruptive()
                     ))
-                    .small()
-                    .weak(),
+                    .size(12.0)
+                    .color(p.secondary),
                 );
                 ui.label(prepared.action.description());
-                ui.label(format!("Impact: {}", prepared.action.impact()));
+                ui.label(
+                    RichText::new(format!("Impact: {}", prepared.action.impact()))
+                        .size(12.0)
+                        .color(p.secondary),
+                );
                 if let Some(target) = &prepared.target {
                     ui.label(format!("Target: {target}"));
                 }
                 ui.add_space(4.0);
-                if prepared.validation.ok {
-                    ui.colored_label(
-                        Color32::from_rgb(110, 180, 110),
-                        format!("Validation: {}", prepared.validation.summary),
-                    );
-                } else {
-                    ui.colored_label(
-                        Color32::from_rgb(220, 160, 90),
-                        format!("Cannot run: {}", prepared.validation.summary),
-                    );
-                }
+                ui.horizontal_wrapped(|ui| {
+                    if prepared.validation.ok {
+                        ui.label(theme::icon(glyph::CHECK, 14.0).color(p.success));
+                        ui.label(
+                            RichText::new(&prepared.validation.summary)
+                                .size(12.0)
+                                .color(p.success),
+                        );
+                    } else {
+                        ui.label(theme::icon(glyph::WARNING, 14.0).color(p.warning));
+                        ui.label(
+                            RichText::new(&prepared.validation.summary)
+                                .size(12.0)
+                                .color(p.warning),
+                        );
+                    }
+                });
                 for detail in &prepared.validation.details {
-                    ui.label(RichText::new(detail).small());
+                    ui.label(RichText::new(detail).size(11.0).color(p.secondary));
                 }
                 for warning in &prepared.validation.warnings {
-                    ui.colored_label(
-                        Color32::from_rgb(220, 180, 90),
-                        RichText::new(warning).small(),
-                    );
+                    ui.label(RichText::new(warning).size(11.0).color(p.warning));
                 }
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(
                             prepared.validation.ok,
-                            egui::Button::new("Approve and run"),
+                            egui::Button::new(
+                                RichText::new("Approve and run").color(Color32::WHITE),
+                            )
+                            .fill(p.accent)
+                            .corner_radius(4),
                         )
                         .clicked()
                     {
                         approve = true;
                     }
-                    if ui.button("Discard").clicked() {
+                    if theme::secondary_button(ui, "Discard").clicked() {
                         discard = true;
                     }
                 });
@@ -1061,53 +1246,84 @@ impl TxApp {
                         RichText::new(
                             "Fix the precondition or run TroubleshooterX as administrator, then prepare the repair again.",
                         )
-                        .small()
-                        .weak(),
+                        .size(11.0)
+                        .color(p.secondary),
                     );
                 }
             });
-            ui.add_space(8.0);
         } else {
-            ui.label("No repair is waiting for approval. Prepare one from a finding in Results.");
+            theme::card(ui, |ui| {
+                theme::empty_state(
+                    ui,
+                    glyph::SHIELD,
+                    "No repair is waiting for approval",
+                    "Prepare one from a finding in Results.",
+                );
+            });
         }
 
         if let Some(outcome) = self.repair_outcome.clone() {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.heading("Last repair");
-                ui.label(format!(
-                    "{} - {}",
-                    outcome.record.action_title,
-                    outcome.record.state.label()
-                ));
+            ui.add_space(10.0);
+            theme::section(ui, "Last repair");
+            theme::card(ui, |ui| {
+                let (glyph_text, color) = match outcome.record.state {
+                    tx_core::RepairState::Succeeded => (glyph::CHECK, p.success),
+                    tx_core::RepairState::RequiresReboot => (glyph::WARNING, p.warning),
+                    tx_core::RepairState::PartiallySucceeded => (glyph::WARNING, p.warning),
+                    tx_core::RepairState::Failed => (glyph::ERROR, p.error),
+                    _ => (glyph::INFO, p.secondary),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::icon(glyph_text, 18.0).color(color));
+                    ui.label(theme::semibold(&outcome.record.action_title).size(15.0));
+                    ui.label(
+                        RichText::new(outcome.record.state.label())
+                            .size(12.0)
+                            .color(color),
+                    );
+                });
                 if let Some(execution) = &outcome.execution {
                     ui.label(&execution.summary);
                     for operation in &execution.operations {
-                        ui.label(RichText::new(operation).small().monospace());
+                        ui.label(RichText::new(operation).size(11.0).monospace());
                     }
                 }
                 if let Some(verification) = &outcome.verification {
-                    ui.colored_label(
-                        if verification.resolved {
-                            Color32::from_rgb(110, 180, 110)
-                        } else {
-                            Color32::from_rgb(220, 160, 90)
-                        },
-                        format!(
-                            "Verification: {} - {}",
-                            if verification.resolved {
-                                "resolved"
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            theme::icon(
+                                if verification.resolved {
+                                    glyph::CHECK
+                                } else {
+                                    glyph::WARNING
+                                },
+                                14.0,
+                            )
+                            .color(if verification.resolved {
+                                p.success
                             } else {
-                                "not resolved"
-                            },
-                            verification.summary
-                        ),
-                    );
+                                p.warning
+                            }),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Verification: {} - {}",
+                                if verification.resolved {
+                                    "resolved"
+                                } else {
+                                    "not resolved"
+                                },
+                                verification.summary
+                            ))
+                            .size(12.0),
+                        );
+                    });
                     for line in &verification.evidence {
-                        ui.label(RichText::new(line).small().weak());
+                        ui.label(RichText::new(line).size(11.0).color(p.secondary));
                     }
                 }
                 if let Some(error) = &outcome.record.error {
-                    ui.colored_label(Color32::from_rgb(220, 130, 100), error);
+                    ui.label(RichText::new(error).size(12.0).color(p.error));
                 }
                 if let Some(snapshot) = &outcome.record.snapshot {
                     egui::CollapsingHeader::new("Captured state").show(ui, |ui| {
@@ -1121,26 +1337,37 @@ impl TxApp {
         }
 
         if !self.repair_log.is_empty() {
-            ui.add_space(8.0);
-            ui.heading("Repair log");
-            for line in self.repair_log.iter().rev() {
-                ui.label(RichText::new(line).small().monospace());
-            }
+            ui.add_space(10.0);
+            theme::section(ui, "Repair log");
+            theme::card(ui, |ui| {
+                for line in self.repair_log.iter().rev() {
+                    ui.label(RichText::new(line).size(11.0).monospace());
+                }
+            });
         }
 
         if !self.history_repairs.is_empty() {
-            ui.add_space(8.0);
-            ui.heading("Stored repair records");
-            for repair in &self.history_repairs {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&repair.action_title).strong());
-                    ui.label(RichText::new(&repair.state).small().weak());
-                    ui.label(RichText::new(&repair.requested_at).small().weak());
-                    if repair.approved_by_user {
-                        ui.label(RichText::new("approved").small().weak());
+            ui.add_space(10.0);
+            theme::section(ui, "Stored repair records");
+            theme::card(ui, |ui| {
+                for (index, repair) in self.history_repairs.iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
                     }
-                });
-            }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(theme::semibold(&repair.action_title).size(13.0));
+                        ui.label(RichText::new(&repair.state).size(11.0).color(p.secondary));
+                        ui.label(
+                            RichText::new(&repair.requested_at)
+                                .size(11.0)
+                                .color(p.secondary),
+                        );
+                        if repair.approved_by_user {
+                            ui.label(RichText::new("approved").size(11.0).color(p.success));
+                        }
+                    });
+                }
+            });
         }
 
         if discard {
@@ -1152,60 +1379,93 @@ impl TxApp {
     }
 
     fn history_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("History");
+        let p = theme::palette(ui);
+        theme::page_header(
+            ui,
+            "History",
+            Some("Reports and repairs stored on this PC."),
+        );
         if self.history.is_none() {
-            ui.colored_label(
-                Color32::from_rgb(220, 130, 100),
-                "History storage could not be opened.",
-            );
+            theme::card(ui, |ui| {
+                ui.label(RichText::new("History storage could not be opened.").color(p.error));
+            });
             return;
         }
 
         let mut open_report: Option<Uuid> = None;
         let mut prune = false;
-        ui.horizontal(|ui| {
-            if ui.button("Prune older than 30 days").clicked() {
-                prune = true;
-            }
-        });
+        if theme::secondary_button(ui, "Delete items older than 30 days").clicked() {
+            prune = true;
+        }
         ui.add_space(8.0);
 
-        ui.heading("Diagnostic reports");
-        if self.history_reports.is_empty() {
-            ui.label("No stored report.");
-        }
-        for summary in &self.history_reports {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(
-                        false,
-                        format!(
-                            "{} - {} - {} finding(s)",
-                            summary.troubleshooter_name, summary.finished_at, summary.problem_count
-                        ),
-                    )
-                    .clicked()
-                {
-                    open_report = Some(summary.id);
+        theme::section(ui, "Diagnostic reports");
+        theme::card(ui, |ui| {
+            if self.history_reports.is_empty() {
+                ui.label("No stored report.");
+            }
+            for (index, summary) in self.history_reports.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
                 }
-                if let Some(severity) = &summary.highest_severity {
-                    ui.label(RichText::new(severity).small().weak());
-                }
-            });
-        }
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(format!(
+                                    "{} - {}",
+                                    summary.troubleshooter_name, summary.finished_at
+                                ))
+                                .size(13.0)
+                                .color(p.accent),
+                            )
+                            .frame(false),
+                        )
+                        .clicked()
+                    {
+                        open_report = Some(summary.id);
+                    }
+                    ui.label(
+                        RichText::new(format!("{} finding(s)", summary.problem_count))
+                            .size(11.0)
+                            .color(p.secondary),
+                    );
+                    if let Some(severity) = &summary.highest_severity {
+                        ui.label(RichText::new(severity).size(11.0).color(p.warning));
+                    }
+                    ui.label(
+                        RichText::new(format!("{} ms", summary.duration_ms))
+                            .size(11.0)
+                            .color(p.secondary),
+                    );
+                });
+            }
+        });
 
         ui.add_space(10.0);
-        ui.heading("Repairs");
-        if self.history_repairs.is_empty() {
-            ui.label("No stored repair.");
-        }
-        for repair in &self.history_repairs {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(&repair.action_title);
-                ui.label(RichText::new(&repair.state).small().weak());
-                ui.label(RichText::new(&repair.requested_at).small().weak());
-            });
-        }
+        theme::section(ui, "Repairs");
+        theme::card(ui, |ui| {
+            if self.history_repairs.is_empty() {
+                ui.label("No stored repair.");
+            }
+            for (index, repair) in self.history_repairs.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(theme::semibold(&repair.action_title).size(13.0));
+                    ui.label(RichText::new(&repair.state).size(11.0).color(p.secondary));
+                    ui.label(
+                        RichText::new(&repair.requested_at)
+                            .size(11.0)
+                            .color(p.secondary),
+                    );
+                    if repair.approved_by_user {
+                        ui.label(RichText::new("approved").size(11.0).color(p.success));
+                    }
+                });
+            }
+        });
 
         if prune {
             let result = self
@@ -1236,53 +1496,63 @@ impl TxApp {
     }
 
     fn settings_screen(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Settings");
-        ui.add_space(6.0);
+        let p = theme::palette(ui);
+        theme::page_header(ui, "Settings", None);
 
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.heading("Privileges");
+        theme::section(ui, "Privileges");
+        theme::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(theme::icon(glyph::SHIELD, 20.0).color(p.accent));
+                ui.label(
+                    theme::semibold(if self.permissions.elevated {
+                        "Running as administrator"
+                    } else {
+                        "Running as a standard user"
+                    })
+                    .size(15.0),
+                );
+            });
             ui.label(format!(
-                "Elevated: {} - integrity: {}",
-                self.permissions.elevated,
+                "Integrity level: {}",
                 self.permissions
                     .integrity_level
                     .clone()
                     .unwrap_or_else(|| "unknown".to_string())
             ));
             for note in &self.permissions.notes {
-                ui.label(RichText::new(note).small().weak());
+                ui.label(RichText::new(note).size(12.0).color(p.secondary));
             }
             if !self.permissions.elevated {
                 ui.label(
                     RichText::new(
-                        "Restart TroubleshooterX as administrator to run repairs that require elevation.",
+                        "Read-only diagnostics run fine. Repairs marked admin need TroubleshooterX started as administrator.",
                     )
-                    .small()
-                    .weak(),
+                    .size(12.0)
+                    .color(p.secondary),
                 );
             }
         });
 
-        ui.add_space(8.0);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.heading("Data");
+        ui.add_space(10.0);
+        theme::section(ui, "Data");
+        theme::card(ui, |ui| {
             ui.label(format!("Data directory: {}", self.data_dir.display()));
-            if ui.button("Open data folder").clicked() {
+            if theme::secondary_button(ui, "Open data folder").clicked() {
                 let _ = std::process::Command::new("explorer")
                     .arg(&self.data_dir)
                     .spawn();
             }
             if let Some(status) = &self.export_status {
-                ui.label(RichText::new(status).small().weak());
+                ui.label(RichText::new(status).size(11.0).color(p.secondary));
             }
         });
 
-        ui.add_space(8.0);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.heading("Diagnostic limits");
+        ui.add_space(10.0);
+        theme::section(ui, "Diagnostic limits");
+        theme::card(ui, |ui| {
             egui::Grid::new("config-grid")
                 .num_columns(2)
-                .spacing([16.0, 4.0])
+                .spacing([24.0, 4.0])
                 .show(ui, |ui| {
                     let config = self.engine.config();
                     let rows: [(&str, String); 8] = [
@@ -1313,49 +1583,57 @@ impl TxApp {
                         ),
                     ];
                     for (label, value) in rows {
-                        ui.label(label);
-                        ui.label(RichText::new(value).monospace().small());
-                        ui.end_row();
+                        theme::definition_row(ui, label, &value);
                     }
                 });
         });
 
-        ui.add_space(8.0);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.heading("Plugins");
+        ui.add_space(10.0);
+        theme::section(ui, "Plugins");
+        theme::card(ui, |ui| {
             if self.plugins.is_empty() {
-                ui.label("No plugin manifest was found (external execution is restricted).");
+                ui.label("No plugin manifest was found. External plugin execution is restricted.");
             }
-            for plugin in &self.plugins {
+            for (index, plugin) in self.plugins.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
+                }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&plugin.manifest.name).strong());
-                    ui.label(RichText::new(&plugin.manifest.id).small().weak());
-                    ui.label(RichText::new(plugin.status.label()).small().color(
+                    ui.label(theme::semibold(&plugin.manifest.name).size(13.0));
+                    ui.label(
+                        RichText::new(&plugin.manifest.id)
+                            .size(11.0)
+                            .color(p.secondary),
+                    );
+                    ui.label(RichText::new(plugin.status.label()).size(11.0).color(
                         if plugin.executable {
-                            Color32::from_rgb(110, 180, 110)
+                            p.success
                         } else {
-                            Color32::from_rgb(160, 160, 170)
+                            p.secondary
                         },
                     ));
                 });
-                if let tx_plugin_api::PluginStatus::Invalid { reasons } = &plugin.status {
+                if let PluginStatus::Invalid { reasons } = &plugin.status {
                     for reason in reasons {
-                        ui.label(RichText::new(reason).small().weak());
+                        ui.label(RichText::new(reason).size(11.0).color(p.warning));
                     }
                 }
             }
         });
 
-        ui.add_space(8.0);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.heading("About");
-            ui.label(format!("TroubleshooterX {}", env!("CARGO_PKG_VERSION")));
+        ui.add_space(10.0);
+        theme::section(ui, "About");
+        theme::card(ui, |ui| {
+            ui.label(
+                theme::semibold(format!("TroubleshooterX {}", env!("CARGO_PKG_VERSION")))
+                    .size(14.0),
+            );
             ui.label(
                 RichText::new(
-                    "Native Windows diagnostics and repair. Works fully offline: no telemetry, no network calls except the connectivity probes you run.",
+                    "Native Windows diagnostics and repair. Works fully offline: no telemetry and no network calls except the connectivity probes you run.",
                 )
-                .small()
-                .weak(),
+                .size(12.0)
+                .color(p.secondary),
             );
         });
     }
@@ -1370,13 +1648,17 @@ impl eframe::App for TxApp {
         self.apply_theme(ctx);
         self.top_bar(ctx);
         self.nav_panel(ctx);
-        egui::CentralPanel::default().show(ctx, |ui| match self.screen {
-            Screen::Dashboard => self.dashboard(ui),
-            Screen::Troubleshooters => self.troubleshooters_screen(ui),
-            Screen::Results => self.results_screen(ui),
-            Screen::Repairs => self.repairs_screen(ui),
-            Screen::History => self.history_screen(ui),
-            Screen::Settings => self.settings_screen(ui),
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(24, 18))
+                .show(ui, |ui| match self.screen {
+                    Screen::Dashboard => self.dashboard(ui),
+                    Screen::Troubleshooters => self.troubleshooters_screen(ui),
+                    Screen::Results => self.results_screen(ui),
+                    Screen::Repairs => self.repairs_screen(ui),
+                    Screen::History => self.history_screen(ui),
+                    Screen::Settings => self.settings_screen(ui),
+                });
         });
     }
 }
@@ -1411,34 +1693,34 @@ fn progress_text(event: ProgressEvent) -> String {
     }
 }
 
-fn severity_badge(ui: &mut egui::Ui, severity: Severity) {
-    let (color, label) = match severity {
-        Severity::Info => (Color32::from_rgb(120, 150, 200), "INFO"),
-        Severity::Low => (Color32::from_rgb(150, 170, 120), "LOW"),
-        Severity::Medium => (Color32::from_rgb(210, 170, 80), "MEDIUM"),
-        Severity::High => (Color32::from_rgb(220, 130, 80), "HIGH"),
-        Severity::Critical => (Color32::from_rgb(225, 90, 90), "CRITICAL"),
-    };
-    ui.label(RichText::new(label).small().strong().color(color));
-}
-
-fn stat_card(ui: &mut egui::Ui, label: &str, value: &str, detail: Option<&str>) {
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_width(150.0);
-        ui.label(RichText::new(label).small().weak());
-        ui.label(RichText::new(value).size(22.0).strong());
-        if let Some(detail) = detail {
-            ui.label(RichText::new(detail).small().weak());
-        }
-    });
+fn module_icon(id: &str) -> &'static str {
+    match id {
+        "network" => glyph::NETWORK,
+        "dns" => glyph::GLOBE,
+        "wifi" => glyph::WIFI,
+        "bluetooth" => glyph::BLUETOOTH,
+        "audio" => glyph::VOLUME,
+        "display" => glyph::DISPLAY,
+        "printing" => glyph::PRINT,
+        "camera" => glyph::CAMERA,
+        "devices" => glyph::DEVICES,
+        "storage" => glyph::STORAGE,
+        "services" => glyph::PROCESS,
+        "task-scheduler" => glyph::TASK,
+        "performance" => glyph::SPEED,
+        "power" => glyph::BATTERY,
+        "time" => glyph::CLOCK,
+        "windows-update" => glyph::UPDATE,
+        "system-files" => glyph::SETTINGS,
+        "security" => glyph::SHIELD,
+        "startup" => glyph::STARTUP,
+        _ => glyph::REPAIR,
+    }
 }
 
 /// Repair actions that need a target supplied by the user.
 fn needs_target(action_id: &str) -> bool {
-    matches!(
-        action_id,
-        "service.start" | "net.renew_dhcp" | "service.query"
-    )
+    matches!(action_id, "service.start" | "net.renew_dhcp")
 }
 
 /// Best-effort default target for a finding. Empty means the user must type it.
@@ -1451,11 +1733,4 @@ fn default_target(finding_code: &str) -> String {
         "BT-SERVICE-STOPPED" => "bthserv".to_string(),
         _ => String::new(),
     }
-}
-
-fn egui_extras_style(ctx: &egui::Context) {
-    let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(10.0, 5.0);
-    ctx.set_style(style);
 }

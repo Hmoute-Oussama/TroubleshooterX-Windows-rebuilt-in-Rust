@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Redesigned the desktop UI to follow the Windows troubleshooter: Fluent
+  light/dark theme with Segoe UI and Segoe MDL2 Assets loaded from the system,
+  Settings-style navigation, card layouts, grouped troubleshooter rows with
+  Run buttons, result pages with root cause and collapsible details, and
+  Microsoft-style repair approval screens.
+
 ## [0.2.0] - 2026-12-16
 
 Fuller system coverage and repair-target fixes.

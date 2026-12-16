@@ -83,3 +83,9 @@ runtime; progress and reports return over a channel and the UI requests a
 repaint. Views: Dashboard, Troubleshooters, Results, Repairs, History,
 Settings. Dark and light themes are provided. The UI performs no diagnosis of
 its own.
+
+The look follows the Windows troubleshooter: Segoe UI, Segoe MDL2 Assets and
+Consolas are loaded from the Windows font directory at runtime (with egui's
+built-in fonts as fallback), and the layout uses Fluent cards, a Settings-style
+side navigation and the same information hierarchy as the built-in
+troubleshooter pages.

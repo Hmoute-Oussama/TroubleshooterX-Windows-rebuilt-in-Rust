@@ -2,6 +2,7 @@
 
 mod app;
 mod icon;
+mod theme;
 
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
