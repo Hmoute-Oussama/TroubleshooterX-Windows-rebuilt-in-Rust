@@ -171,9 +171,17 @@ impl RepairAction for ServiceStart {
 
     async fn validate(&self, ctx: &RepairContext) -> Result<ValidationResult, RepairError> {
         ctx.check_cancelled()?;
-        let name = ctx.target.clone().ok_or_else(|| {
-            RepairError::ValidationFailed("no service name was supplied as the target".into())
-        })?;
+        let name = ctx
+            .target
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                RepairError::ValidationFailed(
+                    "no service name was supplied as the target".to_string(),
+                )
+            })?;
         let query_name = name.clone();
         let info = blocking("service query", move || services::query(&query_name))
             .await?
@@ -314,7 +322,7 @@ impl RepairAction for NetRenewDhcp {
                 "no adapter interface index was supplied as the target".into(),
             )
         })?;
-        let index: u32 = target.parse().map_err(|_| {
+        let index: u32 = target.trim().parse().map_err(|_| {
             RepairError::ValidationFailed(format!(
                 "target '{target}' is not a numeric interface index"
             ))

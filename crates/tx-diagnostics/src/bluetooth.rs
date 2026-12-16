@@ -314,7 +314,8 @@ pub async fn run(ctx: &DiagnosticContext) -> Result<DiagnosticReport, Diagnostic
                         "Start the Bluetooth support service",
                         "Starts bthserv and verifies the resulting state.",
                     )
-                    .admin(),
+                    .admin()
+                    .target("bthserv"),
                 ),
             );
         } else {

@@ -317,7 +317,8 @@ pub async fn run(ctx: &DiagnosticContext) -> Result<DiagnosticReport, Diagnostic
                         service.name
                     ),
                 )
-                .admin(),
+                .admin()
+                .target(service.name.clone()),
             ),
         );
     }
@@ -351,7 +352,8 @@ pub async fn run(ctx: &DiagnosticContext) -> Result<DiagnosticReport, Diagnostic
                     format!("Restart {}", service.display_name),
                     "Attempts a start, then reports whether the service stays running.",
                 )
-                .admin(),
+                .admin()
+                .target(service.name.clone()),
             ),
         );
     }

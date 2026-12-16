@@ -302,7 +302,8 @@ pub async fn run(ctx: &DiagnosticContext) -> Result<DiagnosticReport, Diagnostic
                     "Start the WLAN AutoConfig service",
                     "Starts WlanSvc and verifies it reaches the running state.",
                 )
-                .admin(),
+                .admin()
+                .target("WlanSvc"),
             ),
         );
     }

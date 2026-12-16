@@ -420,7 +420,8 @@ pub async fn run(ctx: &DiagnosticContext) -> Result<DiagnosticReport, Diagnostic
                     "Start the DNS Client service",
                     "Starts Dnscache and reports the resulting state.",
                 )
-                .admin(),
+                .admin()
+                .target("Dnscache"),
             ),
         );
     }

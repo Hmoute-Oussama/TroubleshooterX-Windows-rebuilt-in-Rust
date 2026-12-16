@@ -264,7 +264,12 @@ pub async fn run(ctx: &DiagnosticContext) -> Result<DiagnosticReport, Diagnostic
                     "Start the audio service",
                     "Starts Audiosrv/AudioEndpointBuilder and verifies the running state.",
                 )
-                .admin(),
+                .admin()
+                .target(if !audio_running {
+                    "Audiosrv"
+                } else {
+                    "AudioEndpointBuilder"
+                }),
             ),
         );
     }

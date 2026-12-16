@@ -166,6 +166,9 @@ pub struct RecommendedAction {
     pub explanation: String,
     pub disruptive: bool,
     pub requires_admin: bool,
+    /// Stable target for the repair (service name, adapter index...).
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 impl RecommendedAction {
@@ -176,6 +179,7 @@ impl RecommendedAction {
             explanation: explanation.into(),
             disruptive: false,
             requires_admin: false,
+            target: None,
         }
     }
 
@@ -190,6 +194,7 @@ impl RecommendedAction {
             explanation: explanation.into(),
             disruptive: false,
             requires_admin: false,
+            target: None,
         }
     }
 
@@ -200,6 +205,12 @@ impl RecommendedAction {
 
     pub fn disruptive(mut self) -> Self {
         self.disruptive = true;
+        self
+    }
+
+    /// Name the concrete object the repair will act on.
+    pub fn target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
         self
     }
 }

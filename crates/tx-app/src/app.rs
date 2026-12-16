@@ -226,6 +226,14 @@ impl TxApp {
         target: String,
         ui_ctx: &egui::Context,
     ) {
+        let target = target.trim().to_string();
+        if needs_target(&action_id) && target.is_empty() {
+            self.status = format!(
+                "{action_id} needs a target: enter a service name (or adapter index) first"
+            );
+            self.repair_log.push(self.status.clone());
+            return;
+        }
         let manager = self.repair_manager.clone();
         let tx = self.tx.clone();
         let repaint = ui_ctx.clone();
@@ -916,24 +924,37 @@ impl TxApp {
         action: &RecommendedAction,
         repair_id: String,
     ) {
-        let mut target_value = self
-            .repair_targets
-            .get(&finding.id)
-            .cloned()
-            .unwrap_or_else(|| default_target(&finding.code));
+        let mut target_value = {
+            let entry = self.repair_targets.entry(finding.id).or_insert_with(|| {
+                action
+                    .target
+                    .clone()
+                    .unwrap_or_else(|| default_target(&finding.code))
+            });
+            entry.clone()
+        };
+        let target_needed = needs_target(&repair_id);
+        let target_missing = target_needed && target_value.trim().is_empty();
         let mut requested = false;
         ui.horizontal_wrapped(|ui| {
-            if needs_target(&repair_id) {
+            if target_needed {
                 ui.label(RichText::new("Target:").small());
                 ui.add(
                     egui::TextEdit::singleline(&mut target_value)
                         .desired_width(170.0)
                         .hint_text("service name or interface index"),
                 );
+                if target_missing {
+                    ui.label(
+                        RichText::new("required")
+                            .small()
+                            .color(Color32::from_rgb(220, 160, 90)),
+                    );
+                }
             }
             if ui
                 .add_enabled(
-                    !self.running && !self.repair_pending(),
+                    !self.running && !self.repair_pending() && !target_missing,
                     egui::Button::new(format!("Prepare: {}", action.label)),
                 )
                 .clicked()
