@@ -32,6 +32,21 @@ Windows SmartScreen may warn because the builds are not code-signed yet.
 Verify the SHA-256 checksum published with the release (`SHA256SUMS.txt`) before
 running the installer.
 
+### If Windows shows "Windows protected your PC"
+
+The installers are unsigned, so SmartScreen labels them as an unrecognized app.
+Before bypassing the warning, verify the download:
+
+```powershell
+Get-FileHash .\TroubleshooterX-0.1.0-setup.exe -Algorithm SHA256
+```
+
+Compare the result with the line for that file in the `SHA256SUMS.txt` attached
+to the same [release](https://github.com/Hmoute-Oussama/TroubleshooterX-Windows-rebuilt-in-Rust/releases).
+If the hashes match, click **More info -> Run anyway**. If they differ, delete
+the file and download it again. Code signing is planned; until then the warning
+is expected.
+
 ### Portable package
 
 Download `TroubleshooterX-<version>-portable.zip`, extract it anywhere and run
