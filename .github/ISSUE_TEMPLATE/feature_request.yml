@@ -1,0 +1,46 @@
+name: Feature request
+description: Suggest a troubleshooter, repair or UI improvement
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the situation a user is in, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of change
+      options:
+        - New troubleshooter
+        - New repair action
+        - Better detection or evidence
+        - UI or usability
+        - Packaging or installation
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: apis
+    attributes:
+      label: Windows APIs or documentation (optional)
+      description: If you know which documented API could detect or fix this, mention it.
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: This would be a read-only diagnostic change.
+        - label: This would change system state (needs a repair action with approval).
+        - label: I understand that no result may be invented to make a check look successful.
+          required: true

@@ -1,0 +1,19 @@
+﻿[package]
+name = "tx-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native Windows API layer for TroubleshooterX (SCM, registry, event log, network, devices, audio)"
+
+[dependencies]
+tx-core.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+windows.workspace = true
+windows-sys.workspace = true

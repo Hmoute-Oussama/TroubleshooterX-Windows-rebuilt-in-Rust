@@ -1,0 +1,7 @@
+# Normalize text files to LF in the repository, regardless of the platform.
+* text=auto eol=lf
+
+# Binary assets must never be converted.
+*.png binary
+*.ico binary
+*.rgba binary

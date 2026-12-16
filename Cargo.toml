@@ -1,0 +1,108 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tx-core",
+    "crates/tx-platform",
+    "crates/tx-diagnostics",
+    "crates/tx-repair",
+    "crates/tx-history",
+    "crates/tx-reporting",
+    "crates/tx-scheduler",
+    "crates/tx-permissions",
+    "crates/tx-plugin-api",
+    "crates/tx-app",
+    "crates/tx-helper",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["TroubleshooterX contributors"]
+repository = "https://github.com/Hmoute-Oussama/TroubleshooterX-Windows-rebuilt-in-Rust"
+homepage = "https://github.com/Hmoute-Oussama/TroubleshooterX-Windows-rebuilt-in-Rust"
+rust-version = "1.81"
+
+[workspace.dependencies]
+tx-core = { path = "crates/tx-core" }
+tx-platform = { path = "crates/tx-platform" }
+tx-diagnostics = { path = "crates/tx-diagnostics" }
+tx-repair = { path = "crates/tx-repair" }
+tx-history = { path = "crates/tx-history" }
+tx-reporting = { path = "crates/tx-reporting" }
+tx-scheduler = { path = "crates/tx-scheduler" }
+tx-permissions = { path = "crates/tx-permissions" }
+tx-plugin-api = { path = "crates/tx-plugin-api" }
+
+anyhow = "1.0"
+async-trait = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "0.31"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "time", "sync", "process", "io-util", "fs"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_System_Services",
+    "Win32_System_Registry",
+    "Win32_System_EventLog",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_NetworkManagement_Dns",
+    "Win32_Networking_WinSock",
+    "Win32_Networking_NetworkListManager",
+    "Win32_Devices_Bluetooth",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Printing",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Dns",
+    "Win32_Networking_WinSock",
+    "Win32_System_Threading",
+    "Win32_Security",
+] }
+
+[profile.dev]
+opt-level = 1
+debug = false
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+panic = "abort"

@@ -1,0 +1,89 @@
+name: Bug report
+description: Something in TroubleshooterX did not work as expected
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing TroubleshooterX. Please do not report security
+        vulnerabilities here - see SECURITY.md instead.
+  - type: input
+    id: version
+    attributes:
+      label: TroubleshooterX version
+      description: Shown in Settings or in the installer file name.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      description: From `winver`.
+      placeholder: "Windows 11 23H2 (22631.4460)"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - User interface
+        - Network
+        - DNS
+        - Wi-Fi
+        - Bluetooth
+        - Audio
+        - Windows Update
+        - Printing
+        - System files
+        - Storage
+        - Services
+        - Devices and drivers
+        - Display
+        - Performance
+        - Repair
+        - History or export
+        - Installer
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include the finding code or check id if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run ...
+        2. Open ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+  - type: textarea
+    id: logs
+    attributes:
+      label: Report or log excerpt (optional)
+      description: Exported HTML/JSON reports are easiest to read. Remove anything private first.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: This is not a security vulnerability (those go through SECURITY.md).
+          required: true
+        - label: I removed personal data (hostnames, IPs, user names) from the report excerpt.
+          required: true

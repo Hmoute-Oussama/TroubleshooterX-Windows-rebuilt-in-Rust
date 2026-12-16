@@ -1,0 +1,23 @@
+[package]
+name = "tx-helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TroubleshooterX tx-helper"
+
+[[bin]]
+name = "tx-helper"
+path = "src/main.rs"
+
+[dependencies]
+tx-platform.workspace = true
+tx-core.workspace = true
+tx-permissions.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+windows.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

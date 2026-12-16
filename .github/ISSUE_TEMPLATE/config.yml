@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Hmoute-Oussama/TroubleshooterX-Windows-rebuilt-in-Rust/security/advisories/new
+    about: Report security issues privately, never in a public issue.
+  - name: Documentation
+    url: https://github.com/Hmoute-Oussama/TroubleshooterX-Windows-rebuilt-in-Rust/tree/main/docs
+    about: Architecture, plugin and privacy documentation.
+  - name: Releases
+    url: https://github.com/Hmoute-Oussama/TroubleshooterX-Windows-rebuilt-in-Rust/releases
+    about: Download the installer or the portable package.

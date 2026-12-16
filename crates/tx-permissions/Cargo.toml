@@ -1,0 +1,16 @@
+[package]
+name = "tx-permissions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "TroubleshooterX tx-permissions"
+
+[dependencies]
+tx-core.workspace = true
+tx-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+windows.workspace = true
+tokio.workspace = true
+uuid.workspace = true
