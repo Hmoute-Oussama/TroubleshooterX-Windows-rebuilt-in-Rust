@@ -113,6 +113,61 @@ operations for privileged use, but the app does not spawn it automatically yet.
 Every finding carries a stable code, severity, confidence, detection method,
 possible cause, recommended actions, an admin requirement and evidence IDs.
 
+## Benchmarks
+
+Measured on a Dell Latitude 5550 (Intel Core Ultra 5 135U, 16 GB RAM, NVMe SSD,
+Windows 11 Pro build 26200), release build with rustc 1.93. Environment,
+methodology and the full tables are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+**A complete sweep of all 19 troubleshooters takes about 2.7 seconds**
+(median of 3 runs: 2677 ms).
+
+| Slowest diagnostic areas | Median | Why |
+| --- | ---: | --- |
+| Performance | 529 ms | includes a deliberate 250 ms CPU sampling window |
+| Services | 364 ms | enumerates every installed service |
+| Display | 305 ms | GDI adapters, monitors and modes |
+| Network | 254 ms | gateway ping, TCP connect and DNS probes |
+| Storage | 186 ms | volumes, physical disks, SMART, paging files |
+| Camera | 174 ms | Frame Server, device tree, consent store |
+| Bluetooth | 149 ms | service, radios, paired devices |
+| Devices | 140 ms | all present devices and problem codes |
+| Printing | 134 ms | spooler, printers and queues |
+| DNS | 110 ms | client service, servers, direct queries, resolution |
+
+The remaining modules (audio, power, time, Wi-Fi, security, Windows Update,
+system files, startup, Task Scheduler) finish in under 100 ms each.
+
+Micro-benchmarks (`cargo bench --workspace`):
+
+| Operation | Median |
+| --- | ---: |
+| Correlate 100 findings | 119.6 µs |
+| Correlate 500 findings | 820 µs |
+| Redact 200 nested evidence fields | 364 µs |
+| Save one report to SQLite | 20.5 µs |
+| Render an HTML report bundle (5 reports) | 235 µs |
+| Compute the next daily schedule | 20 ns |
+
+### Versus the Windows troubleshooters
+
+The built-in troubleshooters are interactive GUI wizards without a supported
+automation API, so their wall-clock time includes human clicking and cannot be
+compared fairly with a headless engine call. Their timing column is
+intentionally left unmeasured; [docs/BENCHMARKS.md](docs/BENCHMARKS.md#timing-comparison)
+contains a protocol for contributing honest measurements.
+
+| Aspect | Windows troubleshooters | TroubleshooterX |
+| --- | --- | --- |
+| Interaction | click-through wizard | GUI app or headless engine call |
+| Automated checks | one category at a time | 19 modules, ~2.7 s for the whole machine |
+| Output per problem | free text | structured finding + evidence IDs |
+| Root-cause correlation | no | yes, deterministic dependency graph |
+| Export (text / Markdown / JSON / HTML) | no | yes |
+| Local history | no | SQLite |
+| Repairs | built-in automatic fixes | approved, state-captured and verified |
+| Admin requirement | shown sometimes | per finding and per action |
+
 ## Safety model
 
 - Diagnostics never change system state; all state changes live in repair
